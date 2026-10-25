@@ -26,6 +26,12 @@ object RecordPolicy {
     const val SAMPLE_DETAILS = 1
     const val SAMPLE_LEGACY = 2
 
+    /** The query circuit breaker tripped: filtering and recording stopped for this package. */
+    const val SAMPLE_CIRCUIT_TRIPPED = 3
+
+    /** The breaker cooled down and the package is filtered again; eventCount carries skipped calls. */
+    const val SAMPLE_CIRCUIT_RECOVERED = 4
+
     fun queryKey(packageName: String, table: Int, filtered: Boolean, time: Long): String {
         val value = "$packageName\u0000$table\u0000$filtered\u0000${Math.floorDiv(time, QUERY_WINDOW_MS)}"
         return MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))

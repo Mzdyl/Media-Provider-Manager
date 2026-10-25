@@ -31,6 +31,7 @@ import me.gm.cleaner.plugin.dao.MIGRATION_3_4
 import me.gm.cleaner.plugin.recording.RecordWriter
 import me.gm.cleaner.plugin.recording.RecordBuffer
 import me.gm.cleaner.plugin.recording.RecordPolicy
+import me.gm.cleaner.plugin.xposed.hooker.QueryCircuitBreaker
 import me.gm.cleaner.plugin.dao.MediaProviderRecord
 import me.gm.cleaner.plugin.dao.MediaProviderRecordDao
 import me.gm.cleaner.plugin.dao.MediaProviderRecordDatabase
@@ -57,6 +58,9 @@ class ManagerService : IManagerService.Stub() {
     private var recordWriter: RecordWriter? = null
     val recordingEnabled: Boolean get() = recordWriter?.enabled == true
 
+    /** Guards MediaProvider against a runaway caller; see [QueryCircuitBreaker]. */
+    internal val queryCircuitBreaker = QueryCircuitBreaker()
+
     fun queryRecordTicket(packageName: String, table: Int, filtered: Boolean): RecordBuffer.Ticket? =
         recordWriter?.query(packageName, table, filtered, System.currentTimeMillis())
 
@@ -65,6 +69,11 @@ class ManagerService : IManagerService.Stub() {
     }
 
     fun insertRecordsAsync(records: List<MediaProviderRecord>) { records.forEach { insertRecordAsync(it) } }
+
+    /** A hand-edited JSON value must never crash MediaProvider; anything unusable falls back to the default. */
+    private fun queryRateLimitPreference(): Int = runCatching {
+        rootSp.getInt(QUERY_RATE_LIMIT_KEY, QueryCircuitBreaker.DEFAULT_THRESHOLD_PER_MINUTE)
+    }.getOrDefault(QueryCircuitBreaker.DEFAULT_THRESHOLD_PER_MINUTE).coerceAtLeast(0)
 
     private fun enforceCallerPermission() {
         val callingUid = Binder.getCallingUid()
@@ -91,6 +100,7 @@ class ManagerService : IManagerService.Stub() {
 
         recordWriter = RecordWriter(database, context.getDatabasePath(MEDIA_PROVIDER_USAGE_RECORD_DATABASE_NAME),
             rootSp.getBoolean("usage_record", true), ::dispatchMediaChangeInternal)
+        queryCircuitBreaker.thresholdPerWindow = queryRateLimitPreference()
     }
 
     fun close() {
@@ -155,6 +165,7 @@ class ManagerService : IManagerService.Stub() {
             SpIdentifiers.ROOT_PREFERENCES -> {
                 rootSp.write(what)
                 recordWriter?.setEnabled(rootSp.getBoolean("usage_record", true))
+                queryCircuitBreaker.thresholdPerWindow = queryRateLimitPreference()
             }
             SpIdentifiers.TEMPLATE_PREFERENCES -> ruleSp.write(what)
         }
@@ -212,5 +223,10 @@ class ManagerService : IManagerService.Stub() {
     companion object {
         const val MEDIA_PROVIDER_USAGE_RECORD_DATABASE_NAME = "media_provider.db"
 
+        /**
+         * Queries allowed per package inside one minute before its hook path is bypassed. 0 turns
+         * the breaker off. Stored in the root preferences so it can be changed without a rebuild.
+         */
+        const val QUERY_RATE_LIMIT_KEY = "query_rate_limit_per_minute"
     }
 }

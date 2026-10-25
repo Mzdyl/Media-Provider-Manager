@@ -525,7 +525,16 @@ private fun UsageRecordDetailDialog(
 
 @Composable
 private fun recordExplanation(record: MediaProviderRecord): String {
-    if (record.sampleKind == me.gm.cleaner.plugin.recording.RecordPolicy.SAMPLE_LEGACY) return stringResource(R.string.record_legacy_summary)
+    when (record.sampleKind) {
+        me.gm.cleaner.plugin.recording.RecordPolicy.SAMPLE_LEGACY ->
+            return stringResource(R.string.record_legacy_summary)
+
+        me.gm.cleaner.plugin.recording.RecordPolicy.SAMPLE_CIRCUIT_TRIPPED ->
+            return stringResource(R.string.record_circuit_tripped)
+
+        me.gm.cleaner.plugin.recording.RecordPolicy.SAMPLE_CIRCUIT_RECOVERED ->
+            return stringResource(R.string.record_circuit_recovered, record.eventCount)
+    }
     val parts = mutableListOf(stringResource(R.string.record_event_count, record.eventCount))
     if (record.operation == OP_QUERY) {
         parts += stringResource(R.string.record_query_sample)

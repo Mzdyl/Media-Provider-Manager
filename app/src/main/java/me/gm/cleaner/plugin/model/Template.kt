@@ -21,7 +21,6 @@ import com.google.gson.annotations.SerializedName
 import me.gm.cleaner.plugin.xposed.util.FileUtils
 import me.gm.cleaner.plugin.xposed.util.MimeUtils
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
 
 data class Template(
     @field:SerializedName("template_name") val templateName: String,
@@ -40,12 +39,10 @@ class Templates(json: String?) {
     val values: List<Template>
         get() = _values
 
-    // Thread-safe cache for filtered templates by (operation, packageName)
-    // Use LRU-style cache to prevent unbounded memory growth
+    // Thread-safe cache for filtered templates by (operation, packageName). Every MediaProvider
+    // query reads this, so a hit must stay a single map lookup: no access-order bookkeeping here.
     private val filteredCache = ConcurrentHashMap<String, List<Template>>()
-    private val accessOrderQueue = ConcurrentLinkedQueue<String>()
-    
-    // Maximum cache size to prevent memory leaks
+
     companion object {
         private const val MAX_CACHE_SIZE = 200
         private val ALL_MEDIA_TYPES = (0..6).toSet()
@@ -81,47 +78,22 @@ class Templates(json: String?) {
     /**
      * Clear the cache. Should be called when templates are updated.
      */
-    fun clearCache() {
-        filteredCache.clear()
-        accessOrderQueue.clear()
-    }
+    fun clearCache() = filteredCache.clear()
 
     fun getFilteredTemplates(operation: String, packageName: String): List<Template> {
         require(operation == "query" || operation == "insert") { "Unsupported operation: $operation" }
-
         val cacheKey = "$operation:$packageName"
-        
-        // Get or compute value
-        val result = filteredCache.getOrPut(cacheKey) {
-            _values.filter { template ->
-                template.hookOperation.contains(operation) &&
-                        template.applyToApp?.contains(packageName) == true
-            }
+        filteredCache[cacheKey]?.let { return it }
+        val computed = _values.filter { template ->
+            template.hookOperation.contains(operation) &&
+                template.applyToApp?.contains(packageName) == true
         }
-        
-        // Update access order for LRU eviction
-        accessOrderQueue.remove(cacheKey)
-        accessOrderQueue.offer(cacheKey)
-        
-        // Evict oldest entries if cache exceeds max size
-        evictOldestIfNeeded()
-        
-        return result
-    }
-    
-    /**
-     * Evict oldest entries when cache exceeds max size.
-     * Uses LRU (Least Recently Used) eviction policy.
-     */
-    private fun evictOldestIfNeeded() {
-        while (filteredCache.size > MAX_CACHE_SIZE) {
-            val oldestKey = accessOrderQueue.poll()
-            if (oldestKey != null) {
-                filteredCache.remove(oldestKey)
-            } else {
-                break
-            }
-        }
+        // A bounded cache is enough: the key set is (operation x installed package), and dropping all
+        // entries at the limit costs one extra filter pass per package instead of an O(n) queue walk
+        // on every query.
+        if (filteredCache.size >= MAX_CACHE_SIZE) filteredCache.clear()
+        filteredCache[cacheKey] = computed
+        return computed
     }
 
     fun shouldIntercept(

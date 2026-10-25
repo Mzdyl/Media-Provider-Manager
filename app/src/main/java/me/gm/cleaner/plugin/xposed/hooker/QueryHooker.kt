@@ -29,6 +29,9 @@ import androidx.core.os.bundleOf
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedInterface.Hooker
+import me.gm.cleaner.plugin.xposed.hooker.QueryCircuitBreaker.Companion.RECOVERED
+import me.gm.cleaner.plugin.xposed.hooker.QueryCircuitBreaker.Companion.TRIPPED
+import me.gm.cleaner.plugin.xposed.hooker.QueryCircuitBreaker.Companion.TRIPPED_NOW
 import me.gm.cleaner.plugin.xposed.util.Reflection
 import me.gm.cleaner.plugin.BuildConfig
 import me.gm.cleaner.plugin.recording.RecordPolicy
@@ -37,6 +40,7 @@ import me.gm.cleaner.plugin.dao.MediaProviderRecord
 import me.gm.cleaner.plugin.model.Template
 import me.gm.cleaner.plugin.util.L
 import me.gm.cleaner.plugin.xposed.ManagerService
+import java.util.concurrent.ConcurrentHashMap
 import java.util.function.Consumer
 import java.util.function.Function
 
@@ -53,6 +57,7 @@ class QueryHooker(
             null
         }
         if (prepared is ClientQuery) return prepared.cursor
+        if (prepared is Bypassed) return chain.proceed()
         val state = prepared as? QueryState ?: return chain.proceed()
         val outcome = QueryCall.execute(framework, chain, state.arguments, state.sqlFilterApplied)
         val result = outcome.value
@@ -86,9 +91,22 @@ class QueryHooker(
         val callingPackage = param.callingPackage
         if (callingPackage.isEmpty()) return null
 
-        val query = resolveQueryArgs(param, uri, queryArgs)
+        // The module's own client channel is rare and needs the resolved arguments.
         if (isClientQuery(callingPackage, uri)) {
-            return ClientQuery(handleClientQuery(projection, query))
+            return ClientQuery(handleClientQuery(projection, resolveQueryArgs(param, uri, queryArgs, callingPackage)))
+        }
+
+        // Rate check before any reflection, template lookup or bundle copy: a runaway caller must
+        // pay for nothing but its own counter (2026-10-25 incident: 380 queries/s from one app).
+        when (service.queryCircuitBreaker.record(callingPackage)) {
+            TRIPPED -> {
+                recordCircuitEvent(callingPackage, tripped = true)
+                return Bypassed
+            }
+
+            TRIPPED_NOW -> return Bypassed
+
+            RECOVERED -> recordCircuitEvent(callingPackage, tripped = false)
         }
 
         val table = try {
@@ -101,6 +119,8 @@ class QueryHooker(
         val shouldRecord = service.recordingEnabled
         if (templates.isEmpty() && !shouldRecord) return null
 
+        // Only a query that will actually be filtered or recorded pays for argument normalization.
+        val query = resolveQueryArgs(param, uri, queryArgs, callingPackage)
         val sqlFilter = QueryFilter.build(templates, table)
         val filteredQueryArgs = sqlFilter?.let {
             val filteredQueryArgs = Bundle(queryArgs)
@@ -140,6 +160,7 @@ class QueryHooker(
         param: Chain,
         uri: Uri,
         queryArgs: Bundle,
+        callingPackage: String,
     ): Bundle {
         val query = Bundle(queryArgs).apply { remove(INCLUDED_DEFAULT_DIRECTORIES) }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return query
@@ -164,10 +185,7 @@ class QueryHooker(
                 },
             )
 
-            val targetSdkVersion = Reflection.callMethod(
-                param.provider,
-                "getCallingPackageTargetSdkVersion",
-            ) as Int
+            val targetSdkVersion = callingTargetSdkVersion(param, callingPackage)
             if (targetSdkVersion < Build.VERSION_CODES.R) {
                 Reflection.callStaticMethod(databaseUtilsClass, "recoverAbusiveSortOrder", query)
                 Reflection.callStaticMethod(databaseUtilsClass, "recoverAbusiveLimit", uri, query)
@@ -179,6 +197,59 @@ class QueryHooker(
             dlog("Unable to normalize auxiliary query arguments: $t")
         }
         return query
+    }
+
+    /** An app's target SDK never changes while it is installed; resolve it once per package. */
+    private fun callingTargetSdkVersion(param: Chain, callingPackage: String): Int {
+        targetSdkCache[callingPackage]?.let { return it }
+        val version = Reflection.callMethod(
+            param.provider,
+            "getCallingPackageTargetSdkVersion",
+        ) as Int
+        if (targetSdkCache.size >= CACHE_LIMIT) targetSdkCache.clear()
+        targetSdkCache[callingPackage] = version
+        return version
+    }
+
+    /**
+     * Surfaces a breaker transition in the usage record. Without this the user would see filtering
+     * silently stop for a package with no explanation.
+     */
+    private fun recordCircuitEvent(callingPackage: String, tripped: Boolean) {
+        val breaker = service.queryCircuitBreaker
+        val windowCount = breaker.takeTripWindowCount(callingPackage)
+        val suppressed = if (tripped) 0L else breaker.takeSuppressed(callingPackage)
+        // Always logged; persisted only when the user keeps a usage record. A tripped package stops
+        // being filtered, so a silent trip would be the worst possible outcome.
+        L.w(
+            "QueryHooker",
+            if (tripped) {
+                "Circuit breaker tripped for $callingPackage after $windowCount queries in one minute; " +
+                    "passing its queries through unfiltered for ${breaker.cooldownMillis / 1000}s"
+            } else {
+                "Circuit breaker recovered for $callingPackage; skipped $suppressed queries while tripped"
+            },
+        )
+        if (!service.recordingEnabled) return
+        service.insertRecordAsync(
+            MediaProviderRecord(
+                id = 0,
+                timeMillis = System.currentTimeMillis(),
+                packageName = callingPackage,
+                match = MATCH_NONE,
+                operation = OP_QUERY,
+                data = emptyList(),
+                mimeType = emptyList(),
+                intercepted = emptyList(),
+                eventCount = maxOf(1L, suppressed).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                sampleKind = if (tripped) {
+                    RecordPolicy.SAMPLE_CIRCUIT_TRIPPED
+                } else {
+                    RecordPolicy.SAMPLE_CIRCUIT_RECOVERED
+                },
+                filterApplied = false,
+            ),
+        )
     }
 
     private fun handleQueryResult(
@@ -331,6 +402,9 @@ class QueryHooker(
 
     private sealed interface PreparedQuery
 
+    /** The package is tripped: run the original query untouched. */
+    private object Bypassed : PreparedQuery
+
     private data class ClientQuery(val cursor: Cursor) : PreparedQuery
 
     private data class QueryState(
@@ -365,5 +439,9 @@ class QueryHooker(
         private const val BINDER_EXTRA_KEY = "me.gm.cleaner.plugin.cursor.extra.BINDER"
         private const val INCLUDED_DEFAULT_DIRECTORIES = "android:included-default-directories"
         private const val TYPE_QUERY = 0
+        private const val MATCH_NONE = 0
+        private const val CACHE_LIMIT = 256
     }
+
+    private val targetSdkCache = ConcurrentHashMap<String, Int>()
 }

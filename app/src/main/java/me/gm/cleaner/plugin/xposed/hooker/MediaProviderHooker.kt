@@ -28,6 +28,13 @@ import java.util.concurrent.ConcurrentHashMap
 interface MediaProviderHooker {
     companion object {
         private val queryBuilderMethods = ConcurrentHashMap<Class<*>, List<Method>>()
+
+        /**
+         * `FuseDaemon.native_is_fuse_thread()` answers for the calling thread, so one probe per
+         * thread is enough. Serving binder threads are never reused as the native FUSE daemon.
+         * Without this cache every media query paid a class lookup plus a reflective static call.
+         */
+        private val fuseThreadState = ThreadLocal<Boolean>()
     }
 
     fun dlog(message: String) = L.dlog(message)
@@ -134,26 +141,28 @@ interface MediaProviderHooker {
     }
 
     val Chain.isFuseThread: Boolean
-        get() = try {
-            val fuseDaemonCls = Reflection.findClass(
-                "com.android.providers.media.fuse.FuseDaemon", provider.javaClass.classLoader
-            )
-            Reflection.callStaticMethod(fuseDaemonCls, "native_is_fuse_thread") as Boolean
-        } catch (e: ClassNotFoundException) {
-            // Android 16+ may have changed FUSE architecture
-            // Try to detect via alternative method on MediaProvider itself
-            try {
-                Reflection.callMethod(provider, "isFuseThread") as Boolean
-            } catch (e2: Throwable) {
-                // If we cannot determine, default to false to avoid blocking legitimate queries
-                // (e.g., the binder query from the client app used to detect module activation)
-                dlog("Cannot determine FUSE thread status, assuming NOT FUSE thread: $e2")
-                false
-            }
-        } catch (e: Throwable) {
-            dlog("Unexpected error checking FUSE thread: $e")
-            false  // Default to false to avoid blocking legitimate queries
+        get() = fuseThreadState.get() ?: probeFuseThread().also { fuseThreadState.set(it) }
+
+    private fun Chain.probeFuseThread(): Boolean = try {
+        val fuseDaemonCls = Reflection.findClass(
+            "com.android.providers.media.fuse.FuseDaemon", provider.javaClass.classLoader
+        )
+        Reflection.callStaticMethod(fuseDaemonCls, "native_is_fuse_thread") as Boolean
+    } catch (e: ClassNotFoundException) {
+        // Android 16+ may have changed FUSE architecture
+        // Try to detect via alternative method on MediaProvider itself
+        try {
+            Reflection.callMethod(provider, "isFuseThread") as Boolean
+        } catch (e2: Throwable) {
+            // If we cannot determine, default to false to avoid blocking legitimate queries
+            // (e.g., the binder query from the client app used to detect module activation)
+            dlog("Cannot determine FUSE thread status, assuming NOT FUSE thread: $e2")
+            false
         }
+    } catch (e: Throwable) {
+        dlog("Unexpected error checking FUSE thread: $e")
+        false  // Default to false to avoid blocking legitimate queries
+    }
 
     val Chain.isSystemCallingPackage: Boolean
         get() {
@@ -173,7 +182,9 @@ interface MediaProviderHooker {
                     ""
                 } else {
                     val pkg = Reflection.callMethod(identity, "getPackageName") as String
-                    dlog("callingPackage resolved: $pkg")
+                    // Interpolating here would build a string on every hooked query even in a
+                    // release build where dlog drops the message.
+                    if (L.isDebug) dlog("callingPackage resolved: $pkg")
                     pkg
                 }
             } catch (e: NoSuchFieldException) {

@@ -17,6 +17,13 @@ internal object Reflection {
 
     private val fields = ConcurrentHashMap<Pair<Class<*>, String>, Field>()
     private val methods = ConcurrentHashMap<MethodKey, Method>()
+
+    /**
+     * Class lookups sit on the per-query hook path (DatabaseUtils, FuseDaemon, ...). A provider
+     * process has a single meaningful module class loader, so (loader, name) is a stable key; the
+     * entry is never invalidated while the process lives.
+     */
+    private val classes = ConcurrentHashMap<Pair<ClassLoader?, String>, Class<*>>()
     private val boxed = mapOf(
         Boolean::class.javaPrimitiveType to java.lang.Boolean::class.java,
         Byte::class.javaPrimitiveType to java.lang.Byte::class.java,
@@ -36,8 +43,14 @@ internal object Reflection {
         java.lang.Float::class.java to listOf(java.lang.Double::class.java),
     )
 
-    fun findClass(name: String, loader: ClassLoader?): Class<*> =
-        Class.forName(name, false, loader)
+    fun findClass(name: String, loader: ClassLoader?): Class<*> {
+        val key = loader to name
+        classes[key]?.let { return it }
+        val loaded = Class.forName(name, false, loader)
+        if (classes.size >= CACHE_LIMIT) classes.clear()
+        classes[key] = loaded
+        return loaded
+    }
 
     fun getObjectField(receiver: Any, name: String): Any? {
         val key = receiver.javaClass to name
@@ -49,7 +62,7 @@ internal object Reflection {
                 continue
             }
             field.isAccessible = true
-            if (fields.size >= 256) fields.clear()
+            if (fields.size >= CACHE_LIMIT) fields.clear()
             fields[key] = field
             return field.get(receiver)
         }
@@ -89,7 +102,7 @@ internal object Reflection {
             best.all { other -> candidate == other || moreSpecific(candidate, other) }
         } ?: throw NoSuchMethodException("No unambiguous match for ${owner.name}.$name(${key.types})")
         method.isAccessible = true
-        if (methods.size >= 256) methods.clear()
+        if (methods.size >= CACHE_LIMIT) methods.clear()
         methods[key] = method
         return method
     }
@@ -113,4 +126,7 @@ internal object Reflection {
 
     private fun hierarchy(owner: Class<*>): Sequence<Class<*>> =
         generateSequence(owner) { it.superclass }
+
+    /** Bounded so a pathological caller cannot grow a per-process map without limit. */
+    private const val CACHE_LIMIT = 256
 }

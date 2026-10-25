@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,12 +19,15 @@ import androidx.compose.material.icons.automirrored.filled.Rule
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.google.gson.JsonParser
 import me.gm.cleaner.plugin.R
@@ -58,6 +63,17 @@ fun SettingsScreen(
     }
     var usageRecord by remember(rootSpJson) {
         mutableStateOf(prefs.optBoolean("usage_record", true))
+    }
+    var queryRateLimit by remember(rootSpJson) {
+        mutableStateOf(prefs.optInt(QUERY_RATE_LIMIT_KEY, QUERY_RATE_LIMIT_DEFAULT))
+    }
+    var rateLimitDialog by remember { mutableStateOf(false) }
+    val persistQueryRateLimit: (Int) -> Unit = { value ->
+        queryRateLimit = value
+        val updated = JSONObject(prefs.toString())
+        updated.put("usage_record", usageRecord)
+        updated.put(QUERY_RATE_LIMIT_KEY, value)
+        onRootSettingsChange(updated.toString())
     }
 
     Scaffold(
@@ -100,9 +116,29 @@ fun SettingsScreen(
                                 usageRecord = newValue
                                 val updated = JSONObject(prefs.toString())
                                 updated.put("usage_record", newValue)
+                                updated.put(QUERY_RATE_LIMIT_KEY, queryRateLimit)
                                 onRootSettingsChange(updated.toString())
                             },
                         )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        SettingsSwitchItem(
+                            title = stringResource(R.string.query_rate_limit_title),
+                            summary = stringResource(R.string.query_rate_limit_summary),
+                            checked = queryRateLimit > 0,
+                            icon = Icons.Default.Tune,
+                            onCheckedChange = { enabled ->
+                                persistQueryRateLimit(if (enabled) QUERY_RATE_LIMIT_DEFAULT else 0)
+                            },
+                        )
+                        if (queryRateLimit > 0) {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            SettingsValueItem(
+                                title = stringResource(R.string.query_rate_limit_value_title),
+                                summary = stringResource(R.string.query_rate_limit_value_summary),
+                                value = stringResource(R.string.query_rate_limit_value, queryRateLimit),
+                                onClick = { rateLimitDialog = true },
+                            )
+                        }
                     }
                 }
             }
@@ -163,6 +199,88 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (rateLimitDialog) {
+        QueryRateLimitDialog(
+            initial = queryRateLimit,
+            onDismiss = { rateLimitDialog = false },
+            onConfirm = { value ->
+                persistQueryRateLimit(value)
+                rateLimitDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun QueryRateLimitDialog(
+    initial: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var input by remember { mutableStateOf(initial.coerceIn(QUERY_RATE_LIMIT_MIN, QUERY_RATE_LIMIT_MAX).toString()) }
+    val value = input.toIntOrNull()
+    val valid = value != null && value in QUERY_RATE_LIMIT_MIN..QUERY_RATE_LIMIT_MAX
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.query_rate_limit_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it.filter { character -> character.isDigit() }.take(5) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = !valid,
+                    label = { Text(stringResource(R.string.query_rate_limit_dialog_label)) },
+                )
+                Text(
+                    text = stringResource(R.string.query_rate_limit_dialog_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = { value?.let(onConfirm) }) {
+                Text(stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun SettingsValueItem(
+    title: String,
+    summary: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 
@@ -256,3 +374,8 @@ private fun SettingsNavItem(
         )
     }
 }
+
+private const val QUERY_RATE_LIMIT_KEY = "query_rate_limit_per_minute"
+private const val QUERY_RATE_LIMIT_DEFAULT = 600
+private const val QUERY_RATE_LIMIT_MIN = 30
+private const val QUERY_RATE_LIMIT_MAX = 60_000

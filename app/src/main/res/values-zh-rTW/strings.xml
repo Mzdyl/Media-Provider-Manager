@@ -69,6 +69,14 @@
     <string name="reject_nonstandard_dir_title">禁止建立不規範資料夾</string>
     <string name="reject_nonstandard_dir_summary">在 AOSP 中系統應用不會建立非標準資料夾，但是一些裝置生產商修改了這一行為。</string>
     <string name="usage_record_summary">最多保留 7 天、5000 組。查詢在一分鐘內歸併計數，僅保留一次明細採樣（最多 8 KiB）。關閉會捨棄待儲存記錄，過濾和背景清理仍繼續。</string>
+    <string name="query_rate_limit_title">查詢頻率熔斷</string>
+    <string name="query_rate_limit_summary">對查詢媒體的頻率遠高於正常的應用程式略過過濾與記錄，冷卻後自動恢復。避免單一異常應用程式透過本模組拖垮裝置。</string>
+    <string name="query_rate_limit_value_title">每分鐘查詢上限</string>
+    <string name="query_rate_limit_value_summary">低於該頻率的應用程式不受影響。關閉熔斷即完全取消限制。</string>
+    <string name="query_rate_limit_value">%1$d 次/分</string>
+    <string name="query_rate_limit_dialog_title">每分鐘允許的查詢次數</string>
+    <string name="query_rate_limit_dialog_label">上限</string>
+    <string name="query_rate_limit_dialog_hint">允許範圍 30–60000。應用程式超過該頻率後會被略過過濾 30 秒。</string>
     <string name="scoped_header">作用域</string>
     <string name="template_management_title">模板管理</string>
     <string name="applied_app_count">應用到 %d 個應用</string>
@@ -139,6 +147,8 @@
     <string name="record_event_count">已記錄 %1$d 次呼叫</string>
     <string name="record_query_sample">依應用程式、媒體集合和過濾狀態在一分鐘內歸併；明細來自一次輔助查詢採樣，不等同於每次呼叫實際傳回的結果。</string>
     <string name="record_filter_applied">已套用過濾規則，未採樣的結果可能不同。</string>
+    <string name="record_circuit_tripped">查詢頻率熔斷：該應用程式查詢媒體的頻率遠高於正常，暫時略過過濾和記錄，冷卻後自動恢復。</string>
+    <string name="record_circuit_recovered">熔斷已恢復：期間有 %1$d 次查詢未經過濾，過濾現已重新生效。</string>
     <string name="record_no_details">僅記錄呼叫資訊，未採集明細。</string>
     <string name="record_sample_time">明細採樣於 %1$s</string>
     <string name="record_details_truncated">明細限制為 16 項 / 8 KiB；長路徑可能縮短，已停用複製。</string>

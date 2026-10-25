@@ -69,6 +69,14 @@
     <string name="reject_nonstandard_dir_title">禁止创建不规范文件夹</string>
     <string name="reject_nonstandard_dir_summary">在 AOSP 中系统应用不会创建非标准文件夹，但是一些设备生产商修改了这一行为。</string>
     <string name="usage_record_summary">最多保留 7 天、5000 组。查询在一分钟内归并计数，仅保留一次明细采样（最多 8 KiB）。关闭会丢弃待保存记录，过滤和后台清理仍继续。</string>
+    <string name="query_rate_limit_title">查询频率熔断</string>
+    <string name="query_rate_limit_summary">对查询媒体的频率远高于正常的应用跳过过滤与记录，冷却后自动恢复。避免单个异常应用通过本模块拖垮设备。</string>
+    <string name="query_rate_limit_value_title">每分钟查询上限</string>
+    <string name="query_rate_limit_value_summary">低于该频率的应用不受影响。关闭熔断即完全取消限制。</string>
+    <string name="query_rate_limit_value">%1$d 次/分</string>
+    <string name="query_rate_limit_dialog_title">每分钟允许的查询次数</string>
+    <string name="query_rate_limit_dialog_label">上限</string>
+    <string name="query_rate_limit_dialog_hint">允许范围 30–60000。应用超过该频率后会被绕过过滤 30 秒。</string>
     <string name="scoped_header">作用域</string>
     <string name="template_management_title">模板管理</string>
     <string name="applied_app_count">应用到 %d 个应用</string>
@@ -159,6 +167,8 @@
     <string name="record_event_count">已记录 %1$d 次调用</string>
     <string name="record_query_sample">按应用、媒体集合和过滤状态在一分钟内归并；明细来自一次辅助查询采样，不等同于每次调用实际返回的结果。</string>
     <string name="record_filter_applied">已应用过滤规则，未采样的结果可能不同。</string>
+    <string name="record_circuit_tripped">查询频率熔断：该应用查询媒体的频率远高于正常，暂时跳过过滤和记录，冷却后自动恢复。</string>
+    <string name="record_circuit_recovered">熔断已恢复：期间有 %1$d 次查询未经过滤，过滤现已重新生效。</string>
     <string name="record_no_details">仅记录调用信息，未采集明细。</string>
     <string name="record_sample_time">明细采样于 %1$s</string>
     <string name="record_details_truncated">明细限制为 16 项 / 8 KiB；长路径可能缩短，已禁用复制。</string>

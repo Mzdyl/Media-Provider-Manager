@@ -82,6 +82,14 @@
     <string name="usage_record_key" translatable="false">usage_record</string>
     <string name="usage_record_title" translatable="false">@string/usage_record</string>
     <string name="usage_record_summary">Keeps at most 7 days and 5,000 groups. Query counts are grouped within one minute with one bounded detail sample (up to 8 KiB). Turning this off discards pending records; filtering and background cleanup continue.</string>
+    <string name="query_rate_limit_title">Query rate breaker</string>
+    <string name="query_rate_limit_summary">Skips filtering and recording for an app that queries media far faster than normal, then resumes automatically. Stops one broken app from overheating the device through this module.</string>
+    <string name="query_rate_limit_value_title">Query limit per minute</string>
+    <string name="query_rate_limit_value_summary">Apps that stay below this rate are unaffected. Turning the breaker off removes the limit entirely.</string>
+    <string name="query_rate_limit_value">%1$d / min</string>
+    <string name="query_rate_limit_dialog_title">Queries allowed per minute</string>
+    <string name="query_rate_limit_dialog_label">Limit</string>
+    <string name="query_rate_limit_dialog_hint">Allowed range 30–60000. An app that crosses this rate is passed through unfiltered for 30 seconds.</string>
     <string name="scoped_header">SCOPED</string>
     <string name="template_management_key" translatable="false">template_management</string>
     <string name="template_management_title">Template management</string>
@@ -191,6 +199,8 @@
     <string name="record_event_count">%1$d recorded calls</string>
     <string name="record_query_sample">Queries grouped by app, media collection and filter state within one minute; details come from one auxiliary query sample and do not reproduce every returned result.</string>
     <string name="record_filter_applied">Filtering was applied; unsampled results may differ.</string>
+    <string name="record_circuit_tripped">Query rate breaker open: this app queried media far faster than normal, so its queries bypass filtering and recording until the breaker cools down.</string>
+    <string name="record_circuit_recovered">Query rate breaker closed: %1$d calls bypassed filtering while it was open; filtering is active again.</string>
     <string name="record_no_details">Call metadata only; details were not collected.</string>
     <string name="record_sample_time">Sample taken at %1$s</string>
     <string name="record_details_truncated">Details limited to 16 items / 8 KiB; long paths may be shortened and cannot be copied.</string>
