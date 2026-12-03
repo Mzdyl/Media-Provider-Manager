@@ -135,28 +135,6 @@ abstract class MediaProviderRecordDatabase : RoomDatabase() {
     abstract fun mediaProviderRecordDao(): MediaProviderRecordDao
 }
 
-val MIGRATION_1_2 = object : Migration(1, 2) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("DELETE FROM `MediaProviderQueryRecord`")
-        db.execSQL("DELETE FROM `MediaProviderInsertRecord`")
-        db.execSQL("DELETE FROM `MediaProviderDeleteRecord`")
-        db.execSQL("CREATE TABLE IF NOT EXISTS `MediaProviderRecord` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `time_millis` INTEGER NOT NULL, `package_name` TEXT NOT NULL, `match` INTEGER NOT NULL, `operation` INTEGER NOT NULL, `data` TEXT NOT NULL, `mime_type` TEXT NOT NULL, `intercepted` TEXT NOT NULL)")
-    }
-}
-
-val MIGRATION_2_3 = object : Migration(2, 3) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL(
-            "CREATE INDEX IF NOT EXISTS `index_MediaProviderRecord_time_millis_operation` " +
-                "ON `MediaProviderRecord` (`time_millis`, `operation`)",
-        )
-        db.execSQL(
-            "CREATE INDEX IF NOT EXISTS `index_MediaProviderRecord_package_name_operation` " +
-                "ON `MediaProviderRecord` (`package_name`, `operation`)",
-        )
-    }
-}
-
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
         me.gm.cleaner.plugin.recording.RecordSchema.createTables(db)

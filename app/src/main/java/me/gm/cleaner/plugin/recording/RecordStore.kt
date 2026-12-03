@@ -26,10 +26,23 @@ class RecordStore(private val db: SupportSQLiteDatabase, private val file: File)
         return wal.length() < RecordPolicy.WAL_PAUSE_BYTES
     }
 
-    private fun checkpoint() {
-        db.query("PRAGMA wal_checkpoint(PASSIVE)").use { while (it.moveToNext()) { } }
+    fun checkpoint(truncateIfIdle: Boolean = true) {
+        var busy = 0L
+        var log = 0L
+        var checkpointed = 0L
+        db.query("PRAGMA wal_checkpoint(PASSIVE)").use {
+            if (it.moveToFirst()) {
+                busy = it.getLong(0)
+                if (it.columnCount >= 3) {
+                    log = it.getLong(1)
+                    checkpointed = it.getLong(2)
+                }
+            }
+        }
         // A completed checkpoint may leave an allocated WAL file. Do not TRUNCATE while readers are active.
-        db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { while (it.moveToNext()) { } }
+        if (truncateIfIdle && busy == 0L && log >= 0L && checkpointed == log && wal.length() > 0L) {
+            db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { while (it.moveToNext()) { } }
+        }
     }
 
     private fun ratchetFileLimit() {

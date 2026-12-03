@@ -27,15 +27,11 @@ import me.gm.cleaner.plugin.util.ModuleActivationStore
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        val deviceProtectedContext = createDeviceProtectedStorageContext()
+        runCatching { deviceProtectedContext.deleteSharedPreferences("module_activation") }
         ModuleActivationStore.initialize()
-        RootPreferences.init(createDeviceProtectedStorageContext())
+        RootPreferences.init(deviceProtectedContext)
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         DynamicColors.applyToActivitiesIfAvailable(this)
-    }
-
-    override fun onTerminate() {
-        super.onTerminate()
-        // Unregister all SharedPreferences listeners to prevent memory leaks
-        RootPreferences.unregisterAll()
     }
 }

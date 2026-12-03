@@ -76,16 +76,25 @@ class RecordWriter(
     private fun maintenance() {
         if (closed) return
         var delay = 60_000L
+        val previousStatusJson = statusJson
         try {
             val current = store ?: RecordStore(database.openHelper.writableDatabase, file).also { store = it; ready = true }
-            val status = current.maintain(System.currentTimeMillis())
+            var status = current.maintain(System.currentTimeMillis())
+            val idleAndClean = !buffer.enabled && !buffer.hasPending() &&
+                status.state == "ready" && status.rows == 0L && !status.legacy
+            if (idleAndClean && status.walBytes > 0L) {
+                current.checkpoint(truncateIfIdle = true)
+                status = current.status("ready")
+            }
             writable = status.state in setOf("ready", "maintenance", "reusable_space")
-            statusJson = JSONObject().put("state", status.state).put("rows", status.rows)
+            val newStatusJson = JSONObject().put("state", status.state).put("rows", status.rows)
                 .put("bytes", status.bytes).put("wal_bytes", status.walBytes)
                 .put("legacy", status.legacy).put("dropped", buffer.dropped).toString()
+            statusJson = newStatusJson
+            if (newStatusJson != previousStatusJson) signalChange()
+            if (idleAndClean) return
             if (status.state == "maintenance") delay = 100L
             else if (status.state != "ready" && status.state != "reusable_space") delay = 5_000L
-            signalChange()
         } catch (failure: Exception) {
             writable = false
             statusJson = "{\"state\":\"error\"}"
@@ -98,7 +107,16 @@ class RecordWriter(
     fun setEnabled(value: Boolean) {
         buffer.setEnabled(value)
         // The barrier ensures a batch already running finishes before disabling returns.
-        if (!value) barrier { buffer.reset() }
+        if (!value) {
+            barrier {
+                buffer.reset()
+                handler.removeCallbacks(maintenanceTask)
+                handler.post(maintenanceTask)
+            }
+        } else if (!closed) {
+            handler.removeCallbacks(maintenanceTask)
+            handler.post(maintenanceTask)
+        }
     }
 
     fun clear() = barrier {
