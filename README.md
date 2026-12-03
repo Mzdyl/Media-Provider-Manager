@@ -58,6 +58,7 @@ If Google Photos or another app still shows filtered content, check template ass
 - The development branch requires a framework implementing modern Xposed API 102. Enable the suggested MediaProvider and DownloadProvider scopes; the module app connects through the framework service and does not need a self-scope. The published 1.0.x line uses the legacy API.
 - After upgrading, restart the scoped processes or reboot. The app checks the injected API and module version; connecting to the framework alone does not mean the current hooks are running. Hot reloading is disabled.
 - MediaProvider is a private system component and vendor implementations vary. Unknown method signatures and internal API failures are handled fail-open, with the reason written to the Xposed log.
+- Scope boundaries: Android Photo Picker uses its own picker URI and grant flow rather than standard app MediaStore queries, and vendor-specific media providers such as Samsung `SecMediaProvider` (`secmedia`) serve separate authorities outside AOSP `MediaProvider`. Access handled exclusively by Photo Picker or `secmedia` is outside this module's filtering scope.
 
 ## Build and verification
 
@@ -72,7 +73,7 @@ CI runs unit tests, Android Lint, and the Debug APK build. Both Debug and Releas
 
 ## Data and privacy
 
-Usage records are stored in MediaProvider's private database and are exposed only through a Binder interface protected by caller UID checks. The write queue is bounded, records older than 90 days are pruned automatically, and users can clear all records manually.
+Usage records are stored in MediaProvider's private database (v4 bounded schema) and are exposed only through a Binder interface protected by caller UID checks. Storage is strictly bounded to 7 days of retention, up to 5,000 rows, and a 64 MiB database cap, with per-minute query aggregation, bounded diagnostic detail sampling, and a bounded write queue. Users can clear all records manually.
 
 Rule files are written atomically. Corrupt or unsupported rules are disabled instead of preventing the system MediaProvider from starting.
 

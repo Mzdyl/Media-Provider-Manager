@@ -8,8 +8,17 @@
 - 查询、插入、删除记录及下载目录 Hook 改用拦截链；保留原有规则、业务 Binder 和数据库，过滤失败时用原参数重试原方法，取消与原方法异常继续向调用方传递。
 - 编译 SDK 升至 37，AGP 升至 9.1.1，Gradle 升至 9.5.1；目标 SDK 36、最低 Android 10 保持不变。
 - 增加查询调用约定、反射兼容和激活状态测试，并验证 Debug / R8 Release 的实际 APK 内容。
+- 使用记录升级至 v4 有界存储：保留 7 天、最多 5,000 条记录、数据库上限 64 MiB，支持按分钟查询聚合与有界诊断采样、单向不可降级迁移、空闲静默休眠与安全 WAL checkpoint。
+- 新增按包名查询频率熔断器：对受控应用采用故障安全策略（仅限流诊断记录而不中断 SQL 查询过滤），Release 构建常驻告警日志并采用单调时钟计时。
+- 安全性与可靠性加固：支持 Direct Boot 安全加载配置，修复 SQL 注释及 `targetSdk < Q` 的 `GROUP BY` 过滤绕过，修复多用户环境下 `ManagerService` 初始化问题，并移除危险的 ProGuard `Intrinsics` 裁剪规则。
+- 客户端修复与体验优化：修复使用记录中已卸载应用导致的 NPE 与 ViewModel 生命周期问题、日期选择器本地时区偏差、Binder `linkToDeath` 断连恢复、Manifest `ACTION_VIEW` 与冗余权限清理、规则备份/恢复完整性校验、关于页语言匹配与离线缓存、异步缓存应用图标、模板编辑器孤立已卸载应用清理与应用选择器、繁体中文（zh-TW）本地化补全，以及清理无用依赖并加固 CI/R8 发布流程。
 
 Modern libxposed API 102 migration for the development branch. Requires an API 102 framework; restart the scoped processes after updating. Rules, the module's Binder interface, and its database are retained. The app no longer hooks itself or persists an activation flag. Compile SDK 37, AGP 9.1.1, and Gradle 9.5.1 are required; target SDK remains 36 and minimum Android remains 10.
+
+- **v4 bounded usage record storage**: 7-day retention, 5,000-row and 64 MiB caps, per-minute query aggregation and bounded diagnostic sampling, one-way non-downgradable migration, idle quiescence, and safe WAL checkpointing.
+- **Per-package query rate circuit breaker**: fail-safe for regulated apps (throttles diagnostics while preserving SQL query filtering), always-on Release warnings, and monotonic clock timing.
+- **Security & reliability hardening**: Direct Boot safe preference loading, SQL comment and `targetSdk < Q` `GROUP BY` bypass fixes, multi-user safe `ManagerService` initialization, and preservation of Kotlin `Intrinsics` checks under R8/ProGuard.
+- **Client fixes & UX improvements**: uninstalled-app NPE and ViewModel lifecycle fixes in usage records, local timezone date picker fix, Binder `linkToDeath` recovery, Manifest `ACTION_VIEW` and redundant permission cleanup, backup/restore integrity checks, About screen locale and offline cache fix, async cached app icons, orphan uninstalled app cleanup and app picker in template editor, zh-TW localization completeness, unused dependency pruning, and CI/R8 hardening.
 
 ## 1.0.0 — 2026-10-03
 

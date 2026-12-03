@@ -4,3 +4,10 @@ build
 local.properties
 .cxx
 .kotlin
+.classpath
+.project
+.settings/
+*.jks
+*.keystore
+app/schemas/
+repro-*/
