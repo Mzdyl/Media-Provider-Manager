@@ -30,6 +30,9 @@ data class AppListModel(
 
         other as AppListModel
 
+        if (packageInfo.packageName != other.packageInfo.packageName) return false
+        if (packageInfo.longVersionCode != other.packageInfo.longVersionCode) return false
+        if (packageInfo.lastUpdateTime != other.packageInfo.lastUpdateTime) return false
         if (label != other.label) return false
         if (ruleCount != other.ruleCount) return false
 
@@ -37,7 +40,10 @@ data class AppListModel(
     }
 
     override fun hashCode(): Int {
-        var result = label.hashCode()
+        var result = packageInfo.packageName.hashCode()
+        result = 31 * result + packageInfo.longVersionCode.hashCode()
+        result = 31 * result + packageInfo.lastUpdateTime.hashCode()
+        result = 31 * result + label.hashCode()
         result = 31 * result + ruleCount
         return result
     }

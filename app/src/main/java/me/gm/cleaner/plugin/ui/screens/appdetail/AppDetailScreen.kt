@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -38,48 +37,41 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.R
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_DELETE
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_INSERT
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_QUERY
-import me.gm.cleaner.plugin.model.SpIdentifiers.TEMPLATE_PREFERENCES
 import me.gm.cleaner.plugin.model.Template
-import me.gm.cleaner.plugin.model.Templates
 import me.gm.cleaner.plugin.ui.components.AppIcon
 import me.gm.cleaner.plugin.ui.components.EmptyStateCard
-import me.gm.cleaner.plugin.ui.components.SectionHeader
 import me.gm.cleaner.plugin.ui.components.SecondaryTopBar
+import me.gm.cleaner.plugin.ui.components.SectionHeader
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
 import me.gm.cleaner.plugin.ui.screens.templating.templateFilterPathSummary
 import me.gm.cleaner.plugin.ui.screens.templating.templateMediaTypeSummary
 import me.gm.cleaner.plugin.ui.screens.templating.templateOperationSummary
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private data class AppDetailOverview(
     val packageInfo: PackageInfo?,
@@ -174,9 +166,9 @@ fun AppDetailScreen(
                         onRemove = {
                             scope.launch(Dispatchers.IO) {
                                 updateTemplateApplyToApp(
-                                    binderViewModel,
-                                    template,
-                                    packageName,
+                                    binderViewModel = binderViewModel,
+                                    templateName = template.templateName,
+                                    packageName = packageName,
                                     remove = true,
                                 )
                             }
@@ -189,7 +181,7 @@ fun AppDetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = onCreateTemplate),
-                    colors = androidx.compose.material3.CardDefaults.cardColors(
+                    colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     ),
                 ) {
@@ -237,7 +229,7 @@ fun AppDetailScreen(
                             scope.launch(Dispatchers.IO) {
                                 updateTemplateApplyToApp(
                                     binderViewModel = binderViewModel,
-                                    template = template,
+                                    templateName = template.templateName,
                                     packageName = packageName,
                                     remove = false,
                                 )
@@ -252,42 +244,39 @@ fun AppDetailScreen(
 
 private fun updateTemplateApplyToApp(
     binderViewModel: BinderViewModel,
-    template: Template,
+    templateName: String,
     packageName: String,
     remove: Boolean,
 ) {
-    val existingTemplates = Templates(binderViewModel.readTemplateSp()).values.toMutableList()
-    val index = existingTemplates.indexOfFirst { it.templateName == template.templateName }
-    if (index == -1) return
-
-    val currentPackages = template.applyToApp?.toMutableList() ?: mutableListOf()
-    if (remove) {
-        currentPackages.remove(packageName)
-    } else {
-        if (packageName !in currentPackages) {
-            currentPackages.add(packageName)
+    runCatching {
+        binderViewModel.updateTemplates { current ->
+            current.map { template ->
+                if (template.templateName != templateName) {
+                    template
+                } else {
+                    val currentPackages = template.applyToApp?.toMutableList() ?: mutableListOf()
+                    if (remove) {
+                        currentPackages.remove(packageName)
+                    } else if (packageName !in currentPackages) {
+                        currentPackages.add(packageName)
+                    }
+                    template.copy(applyToApp = currentPackages.ifEmpty { null })
+                }
+            }
         }
     }
-
-    val updatedTemplate = template.copy(
-        applyToApp = currentPackages.ifEmpty { null },
-    )
-    existingTemplates[index] = updatedTemplate
-
-    val json = me.gm.cleaner.plugin.model.Template.GSON.toJson(existingTemplates)
-    binderViewModel.writeSp(TEMPLATE_PREFERENCES, json)
 }
 
 @Composable
 private fun AppOverviewCard(
     packageName: String,
     label: String?,
-    packageInfo: android.content.pm.PackageInfo?,
+    packageInfo: PackageInfo?,
     usageTimes: List<String>,
 ) {
     val context = LocalContext.current
     Card(
-        colors = androidx.compose.material3.CardDefaults.cardColors(
+        colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
         ),
     ) {
@@ -366,7 +355,7 @@ private fun AppliedTemplateCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        colors = androidx.compose.material3.CardDefaults.cardColors(
+        colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
     ) {
@@ -429,11 +418,10 @@ private fun AvailableTemplateCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onAdd),
-        colors = androidx.compose.material3.CardDefaults.cardColors(
+        colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
-    )
-    {
+    ) {
         Row(
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,

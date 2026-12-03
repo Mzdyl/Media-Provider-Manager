@@ -31,16 +31,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import me.gm.cleaner.plugin.model.Template
-import me.gm.cleaner.plugin.model.Templates
-import me.gm.cleaner.plugin.IManagerService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import me.gm.cleaner.plugin.BuildConfig
+import me.gm.cleaner.plugin.IManagerService
 import me.gm.cleaner.plugin.IMediaChangeObserver
 import me.gm.cleaner.plugin.model.SpIdentifiers.ROOT_PREFERENCES
 import me.gm.cleaner.plugin.model.SpIdentifiers.TEMPLATE_PREFERENCES
+import me.gm.cleaner.plugin.model.Template
+import me.gm.cleaner.plugin.model.Templates
 import javax.inject.Inject
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 @HiltViewModel
 class BinderViewModel @Inject constructor(
@@ -51,16 +55,25 @@ class BinderViewModel @Inject constructor(
     private val spCacheLock = Any()
     private val spOperationLock = Any()
 
+    private val _connectionGeneration = MutableStateFlow(0)
+    val connectionGeneration: StateFlow<Int> = _connectionGeneration.asStateFlow()
+
+    private val deathRecipient = IBinder.DeathRecipient {
+        Log.w(tag, "Remote binder died, invalidating cache")
+        invalidateBinderCache(clearSpCache = true, notifyGeneration = true)
+    }
+
     // Mutable state to allow refresh after module activation
     private var _binder: IBinder? = null
     private var binderQueried = false
-    
+    private var _service: IManagerService? = null
+
     private val binder: IBinder?
         get() = synchronized(connectionLock) {
             if (!binderQueried) {
-                _binder = queryBinder()
-                if (_binder != null) {
-                    binderQueried = true
+                val acquired = queryBinder()
+                attachBinderLocked(acquired)
+                if (acquired != null) {
                     Log.d(tag, "Binder acquired, locking cache")
                 } else {
                     Log.d(tag, "Binder is null, NOT locking — allowing retry on next access")
@@ -68,11 +81,24 @@ class BinderViewModel @Inject constructor(
             }
             _binder
         }
-    
+
+    private fun attachBinderLocked(newBinder: IBinder?) {
+        _binder = newBinder
+        _service = null
+        binderQueried = newBinder != null
+        if (newBinder != null) {
+            runCatching {
+                newBinder.linkToDeath(deathRecipient, 0)
+            }.onFailure { e ->
+                Log.w(tag, "linkToDeath failed", e)
+            }
+        }
+    }
+
     private fun queryBinder(): IBinder? = runCatching {
         Log.d(tag, "Executing contentResolver.query for binder...")
         val cursor = context.contentResolver.query(
-            MediaStore.Images.Media.INTERNAL_CONTENT_URI, null, null, null, null
+            MediaStore.Images.Media.INTERNAL_CONTENT_URI, null, null, null, null,
         )
         Log.d(tag, "Query returned cursor: ${cursor != null}")
         cursor?.use {
@@ -84,22 +110,39 @@ class BinderViewModel @Inject constructor(
     }.onFailure { e ->
         Log.e(tag, "queryBinder failed", e)
     }.getOrNull()
-    
+
     /**
      * Refresh binder connection. Call this when user activates the Xposed module
      * and wants to verify the connection without restarting the app.
      */
     fun refreshBinder() {
+        var shouldClearSpCache = false
+        var shouldNotifyGeneration = false
         synchronized(connectionLock) {
-            Log.d(tag, "refreshBinder called: previous binderQueried=$binderQueried, previous _binder=${_binder != null}")
-            invalidateBinderCache()
-            _binder = queryBinder()
-            binderQueried = _binder != null
+            val previousBinder = _binder
+            Log.d(tag, "refreshBinder called: previous binderQueried=$binderQueried, previous _binder=${previousBinder != null}")
+            if (previousBinder != null) {
+                runCatching { previousBinder.unlinkToDeath(deathRecipient, 0) }
+            }
+            binderQueried = false
+            _binder = null
+            _service = null
+            val acquired = queryBinder()
+            attachBinderLocked(acquired)
+            if (previousBinder !== acquired) {
+                shouldClearSpCache = previousBinder != null
+                shouldNotifyGeneration = true
+            }
             Log.d(tag, "After refreshBinder: binderQueried=$binderQueried, _binder=${_binder != null}")
         }
+        if (shouldClearSpCache) {
+            clearRemoteSpCache()
+        }
+        if (shouldNotifyGeneration) {
+            _connectionGeneration.update { it + 1 }
+        }
     }
-    
-    private var _service: IManagerService? = null
+
     private val service: IManagerService?
         get() = synchronized(connectionLock) {
             if (_service == null) {
@@ -108,11 +151,23 @@ class BinderViewModel @Inject constructor(
             _service
         }
 
-    private fun invalidateBinderCache() {
+    private fun invalidateBinderCache(
+        clearSpCache: Boolean = false,
+        notifyGeneration: Boolean = false,
+    ) {
         synchronized(connectionLock) {
+            _binder?.let { previous ->
+                runCatching { previous.unlinkToDeath(deathRecipient, 0) }
+            }
             binderQueried = false
             _binder = null
             _service = null
+        }
+        if (clearSpCache) {
+            clearRemoteSpCache()
+        }
+        if (notifyGeneration) {
+            _connectionGeneration.update { it + 1 }
         }
     }
 
@@ -122,7 +177,7 @@ class BinderViewModel @Inject constructor(
             is DeadObjectException,
             is RemoteException -> {
                 Log.w(tag, "$operation failed, invalidating binder cache", throwable)
-                invalidateBinderCache()
+                invalidateBinderCache(clearSpCache = true, notifyGeneration = true)
             }
             else -> {
                 Log.e(tag, "$operation failed", throwable)
@@ -135,17 +190,34 @@ class BinderViewModel @Inject constructor(
         block: IManagerService.() -> T
     ): T? {
         val remoteService = service ?: return null
-        return runCatching {
+        return try {
             remoteService.block()
-        }.onFailure { throwable ->
+        } catch (e: DeadObjectException) {
+            Log.w(tag, "$operation caught DeadObjectException, invalidating and retrying once", e)
+            invalidateBinderCache(clearSpCache = true, notifyGeneration = true)
+            val retryService = service ?: return null
+            runCatching {
+                retryService.block()
+            }.onFailure { throwable ->
+                handleRemoteFailure("$operation (retry)", throwable)
+            }.getOrNull()
+        } catch (throwable: Throwable) {
             handleRemoteFailure(operation, throwable)
-        }.getOrNull()
+            null
+        }
     }
-    
+
     private val _remoteSpCacheLiveData = MutableLiveData(SparseArray<String>())
     private val remoteSpCache = SparseArray<String>()
     val remoteSpCacheLiveData: LiveData<SparseArray<String>>
         get() = _remoteSpCacheLiveData
+
+    private fun clearRemoteSpCache() {
+        synchronized(spCacheLock) {
+            remoteSpCache.clear()
+        }
+        _remoteSpCacheLiveData.postValue(SparseArray())
+    }
 
     private fun updateRemoteSpCache(who: Int, value: String) {
         val copy = synchronized(spCacheLock) {
@@ -181,30 +253,65 @@ class BinderViewModel @Inject constructor(
             ?.also { updateRemoteSpCache(who, it) }
     }
 
-    fun writeSp(who: Int, what: String) = synchronized(spOperationLock) {
-        val cacheValue = synchronized(spCacheLock) {
-            remoteSpCache[who]
-        }
-        if (cacheValue != what) {
-            val isWritten = serviceCall("writeSp($who)") {
-                writeSp(who, what)
-                true
-            } == true
-            if (isWritten) {
+    fun writeSpResult(who: Int, what: String, force: Boolean = false): Result<Unit> =
+        synchronized(spOperationLock) {
+            val cacheValue = synchronized(spCacheLock) {
+                remoteSpCache[who]
+            }
+            if (!force && cacheValue == what) {
+                return@synchronized Result.success(Unit)
+            }
+            val remoteService = service
+                ?: return@synchronized Result.failure(IllegalStateException("Service unavailable"))
+            try {
+                remoteService.writeSp(who, what)
                 updateRemoteSpCache(who, what)
+                Result.success(Unit)
+            } catch (e: DeadObjectException) {
+                Log.w(tag, "writeSp($who) caught DeadObjectException, retrying once", e)
+                invalidateBinderCache(clearSpCache = true, notifyGeneration = true)
+                val retryService = service
+                    ?: return@synchronized Result.failure(IllegalStateException("Service unavailable", e))
+                try {
+                    retryService.writeSp(who, what)
+                    updateRemoteSpCache(who, what)
+                    Result.success(Unit)
+                } catch (retryException: Exception) {
+                    handleRemoteFailure("writeSp($who) (retry)", retryException)
+                    Result.failure(retryException)
+                }
+            } catch (exception: Exception) {
+                handleRemoteFailure("writeSp($who)", exception)
+                Result.failure(exception)
             }
         }
+
+    fun writeSp(who: Int, what: String) {
+        writeSpResult(who, what)
     }
-    
+
     /** Serialize read/modify/write and report remote failures to the editor. */
     fun updateTemplates(transform: (List<Template>) -> List<Template>) {
         synchronized(spOperationLock) {
-            val remoteService = service ?: error("Module service is unavailable")
-            try {
+            fun executeWith(remoteService: IManagerService) {
                 val current = Templates(remoteService.readSp(TEMPLATE_PREFERENCES)).values
                 val json = Template.GSON.toJson(transform(current))
                 remoteService.writeSp(TEMPLATE_PREFERENCES, json)
                 updateRemoteSpCache(TEMPLATE_PREFERENCES, json)
+            }
+            val remoteService = service ?: error("Module service is unavailable")
+            try {
+                executeWith(remoteService)
+            } catch (e: DeadObjectException) {
+                Log.w(tag, "updateTemplates caught DeadObjectException, retrying once", e)
+                invalidateBinderCache(clearSpCache = true, notifyGeneration = true)
+                val retryService = service ?: throw IllegalStateException("Module service is unavailable", e)
+                try {
+                    executeWith(retryService)
+                } catch (retryException: Exception) {
+                    handleRemoteFailure("updateTemplates (retry)", retryException)
+                    throw retryException
+                }
             } catch (exception: Exception) {
                 handleRemoteFailure("updateTemplates", exception)
                 throw exception
@@ -230,7 +337,9 @@ class BinderViewModel @Inject constructor(
 
     fun clearAllTables() {
         val remote = service ?: error("Module service is unavailable")
-        try { remote.clearAllTables() } catch (failure: Exception) {
+        try {
+            remote.clearAllTables()
+        } catch (failure: Exception) {
             handleRemoteFailure("clearAllTables", failure)
             throw failure
         }
@@ -251,6 +360,11 @@ class BinderViewModel @Inject constructor(
         serviceCall("unregisterMediaChangeObserver") {
             unregisterMediaChangeObserver(observer)
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        invalidateBinderCache(clearSpCache = false, notifyGeneration = false)
     }
 
     companion object {

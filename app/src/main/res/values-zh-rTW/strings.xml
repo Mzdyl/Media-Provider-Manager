@@ -8,23 +8,17 @@
     <string name="app_management">應用管理</string>
     <string name="usage_record">使用記錄</string>
     <string name="settings">設定</string>
-    <string name="media_store">媒體儲存</string>
     <string name="audio">音訊</string>
-    <string name="downloads">下載</string>
-    <string name="files">檔案</string>
     <string name="image">圖片</string>
-    <string name="images">圖片</string>
     <string name="video">影片</string>
     <string name="about">關於</string>
 
     <!-- 模組 -->
     <string name="guide_active">需要支援 Xposed API 102 的框架。啟用模組並勾選媒體儲存、下載管理員作用域後，請重新啟動相關程序或裝置。</string>
     <string name="not_active">未啟動</string>
-    <string name="restart_system">重啟系統以升級模組</string>
+    <string name="module_not_active_desc">請在 Xposed 管理器中啟用模組，勾選媒體儲存作用域並重新啟動相關程序。</string>
     <string name="active">已啟動並生效</string>
     <string name="active_pending_scope_restart">已啟動，待重啟作用域</string>
-    <string name="loading">載入中…</string>
-    <string name="enabled_rule_count">已啟用 %d 條規則</string>
     <string name="query_times">保留記錄中查詢 %d 次</string>
     <string name="insert_times">保留記錄中嘗試插入 %d 次</string>
     <string name="delete_times">保留記錄中嘗試刪除 %d 次</string>
@@ -35,18 +29,13 @@
     <string name="deleted_at">刪除於\ </string>
     <string name="and_more">更多 %d 項</string>
     <string name="copied">已複製：%s</string>
-    <string name="add_to_existing_template_title">添加到已有模板：%s</string>
     <string name="remove_from_template">從模板中移除此應用</string>
 
     <!-- 菜單 -->
     <string name="search">搜尋</string>
-    <string name="view">檢視</string>
-    <string name="sort_title">排序方式</string>
     <string name="menu_sort_by_app_name_title">應用名</string>
     <string name="menu_sort_by_update_time_title">更新時間</string>
     <string name="menu_rule_count">規則數</string>
-    <string name="menu_hide_title">隱藏</string>
-    <string name="menu_hide_system_app_title">系統應用</string>
     <string name="delete">刪除</string>
     <string name="pick_date_title">選擇日期</string>
     <string name="menu_hide_query_title">查詢記錄</string>
@@ -54,15 +43,7 @@
     <string name="menu_hide_delete_title">刪除記錄</string>
     <string name="menu_clear">清空記錄</string>
     <string name="refresh">重新整理</string>
-    <string name="share">分享</string>
-    <string name="screen_rotation">旋轉螢幕</string>
-    <string name="info">訊息</string>
     <string name="info_item">%1$s：%2$s</string>
-    <string name="resolution">解析度</string>
-    <string name="menu_sort_by_path_title">路徑</string>
-    <string name="menu_sort_by_date_taken_title">建立日期</string>
-    <string name="menu_sort_by_size_title">大小</string>
-    <string name="scan_external_storage">掃描外部儲存空間中的所有文件</string>
 
     <!-- 設置 -->
     <string name="global_header">全域性</string>
@@ -80,14 +61,16 @@
     <string name="scoped_header">作用域</string>
     <string name="template_management_title">模板管理</string>
     <string name="applied_app_count">應用到 %d 個應用</string>
+    <string name="clean_uninstalled_apps">清理 %d 個已解除安裝應用程式</string>
+    <string name="uninstalled_apps_cleaned">已從模板中移除已解除安裝應用程式</string>
     <string name="create_template_title">建立模板</string>
     <string name="edit_template_title">編輯模板</string>
     <string name="template_name_title">模板名</string>
-    <string name="template_name_not_unique">模板名不唯一</string>
     <string name="hook_operation_title">掛鉤操作</string>
     <string name="hook_operation_query_label">查詢</string>
     <string name="hook_operation_insert_label">插入</string>
     <string name="apply_to_app_title">應用到應用</string>
+    <string name="select_apps">選擇應用程式</string>
     <string name="permitted_media_types_title">允許的媒體型別</string>
     <string name="media_type_playlist_label">播放列表</string>
     <string name="media_type_subtitle_label">字幕</string>
@@ -100,26 +83,39 @@
     <string name="delete_template_title">刪除模板</string>
     <string name="delete_template_message">確定刪除模板「%1$s」嗎？</string>
 
-    <!-- 媒體儲存 -->
-    <string name="today">今天</string>
-    <string name="yesterday">昨天</string>
-    <string name="rationale_shouldShowRationale">訪問其它應用建立的媒體檔案需要讀取外部儲存空間許可權</string>
-    <string name="rationale_permanentlyDenied">訪問其它應用建立的媒體檔案需要讀取外部儲存空間許可權，請在應用訊息中手動授予</string>
-    <string name="revoke_self_permission">只顯示自己的媒體檔案需要撤銷應用的讀取外部儲存空間許可權，請在應用訊息中手動撤銷</string>
-    <string name="unsupported_delete_in_bulk">安卓 Q 的媒體儲存不支援批次刪除</string>
-
     <!-- 備份與還原 -->
     <string name="backup_restore_header">備份與還原</string>
     <string name="backup_title">備份規則到剪貼簿</string>
     <string name="restore_title">從剪貼簿還原規則</string>
+    <string name="restore_summary">從剪貼簿匯入規則 JSON</string>
     <string name="backup_ok">已備份規則到剪貼簿</string>
     <string name="backup_fail_empty">備份失敗：沒有有效的規則</string>
     <string name="restore_ok">規則還原成功</string>
     <string name="restore_fail_invalid">還原失敗：剪貼簿中沒有有效的 JSON 規則</string>
     <string name="about_load_error">載入 README 失敗：%s</string>
+    <string name="open_drawer">開啟導覽抽屜</string>
+    <string name="back">返回</string>
+    <string name="confirm">確定</string>
+    <string name="cancel">取消</string>
+    <string name="retry">重試</string>
+    <string name="sort">排序</string>
+    <string name="filter">篩選</string>
     <string name="hide_system_apps">隱藏系統應用</string>
+    <string name="module_version">模組 v%d</string>
     <string name="module_activated">模組已啟動，請重啟對應作用域以生效。</string>
     <string name="restart_scope_hint">已連接框架，但媒體服務尚未執行目前版本的模組。請確認已勾選作用域，並重新啟動相關程序。</string>
+    <string name="no_apps_found">找不到應用程式</string>
+    <string name="no_usage_records_found">找不到使用記錄</string>
+    <string name="no_templates">尚無模板</string>
+    <string name="all_apps">全部應用程式</string>
+    <string name="apps_selected_count">已選擇 %d 個應用程式</string>
+    <string name="template_save_validation">請填寫模板名稱並至少選擇一個掛鉤操作</string>
+    <string name="template_name_exists">模板名稱已存在</string>
+    <string name="create_new_template">建立新模板</string>
+    <string name="add_to_template">新增至模板</string>
+    <string name="applied_templates_count">已套用模板（%d）</string>
+    <string name="template_count">%d 個模板</string>
+    <string name="empty_search_hint">請嘗試其他關鍵字，或重新整理清單。</string>
     <string name="saving">儲存中…</string>
     <string name="template_save_failed">儲存失敗，請檢查模組連線後重試；草稿已保留。</string>
     <string name="template_missing">此範本已被刪除，請返回範本清單重新建立。</string>
@@ -143,6 +139,7 @@
     <string name="record_storage_busy">正在等候讀取歷史記錄的操作結束，再繼續寫入和回收。</string>
     <string name="record_storage_reusable">舊空間已可重用，但此舊庫格式不支援增量縮小檔案。</string>
     <string name="record_storage_error">記錄儲存暫不可用，過濾規則仍然生效。</string>
+    <string name="record_storage_dropped">忙碌時已捨棄 %1$d 筆記錄</string>
     <string name="record_legacy_summary">舊版摘要：未保留明細和攔截狀態。</string>
     <string name="record_event_count">已記錄 %1$d 次呼叫</string>
     <string name="record_query_sample">依應用程式、媒體集合和過濾狀態在一分鐘內歸併；明細來自一次輔助查詢採樣，不等同於每次呼叫實際傳回的結果。</string>

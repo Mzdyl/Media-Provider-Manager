@@ -19,12 +19,15 @@ package me.gm.cleaner.plugin.data.github
 import android.content.Context
 import me.gm.cleaner.plugin.ktx.hasWifiTransport
 import okhttp3.Cache
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import retrofit2.Call
 import retrofit2.Retrofit
 import retrofit2.converter.scalars.ScalarsConverterFactory
 import retrofit2.http.GET
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 interface ReadmeService {
     @get:GET("README.md")
@@ -38,22 +41,36 @@ interface ReadmeService {
             "https://raw.githubusercontent.com/Mzdyl/Media-Provider-Manager/Re/"
 
         fun create(context: Context): ReadmeService {
+            val appContext = context.applicationContext
             val client = OkHttpClient.Builder()
                 .addInterceptor { chain ->
-                    val originalResponse = chain.proceed(chain.request())
-                    if (context.hasWifiTransport) {
-                        val maxAge = 60 * 60 * 24 * 7 // read from cache for 1 week
-                        originalResponse.newBuilder()
-                            .header("Cache-Control", "public, max-age=$maxAge")
+                    val cacheControl = if (appContext.hasWifiTransport) {
+                        CacheControl.Builder()
+                            .maxAge(7, TimeUnit.DAYS)
                             .build()
                     } else {
-                        val maxStale = 60 * 60 * 24 * 28 // tolerate 4-weeks stale
-                        originalResponse.newBuilder()
-                            .header("Cache-Control", "public, only-if-cached, max-stale=$maxStale")
+                        CacheControl.Builder()
+                            .maxStale(28, TimeUnit.DAYS)
                             .build()
                     }
+                    val request = chain.request().newBuilder()
+                        .cacheControl(cacheControl)
+                        .build()
+                    try {
+                        chain.proceed(request)
+                    } catch (e: IOException) {
+                        val fallbackRequest = chain.request().newBuilder()
+                            .cacheControl(CacheControl.FORCE_CACHE)
+                            .build()
+                        val fallbackResponse = chain.proceed(fallbackRequest)
+                        if (fallbackResponse.code() == 504) {
+                            fallbackResponse.close()
+                            throw e
+                        }
+                        fallbackResponse
+                    }
                 }
-                .cache(Cache(File(context.cacheDir, "okhttp"), 1024L * 1024L))
+                .cache(Cache(File(appContext.cacheDir, "okhttp"), 1024L * 1024L))
                 .build()
 
             return Retrofit.Builder()

@@ -1,6 +1,7 @@
 package me.gm.cleaner.plugin.ui.main
 
 import android.widget.Toast
+import androidx.core.content.res.ResourcesCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -258,8 +259,8 @@ private fun DrawerHeader(
     ) {
         Image(
             painter = rememberDrawablePainter(
-                remember(resources, configuration) {
-                    resources.getDrawable(R.mipmap.ic_launcher, null)
+                remember(resources, configuration, context) {
+                    ResourcesCompat.getDrawable(resources, R.mipmap.ic_launcher, context.theme)
                 },
             ),
             contentDescription = null,

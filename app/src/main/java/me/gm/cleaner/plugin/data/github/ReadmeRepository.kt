@@ -16,14 +16,21 @@
 
 package me.gm.cleaner.plugin.data.github
 
+import java.io.IOException
 import javax.inject.Inject
 
 class ReadmeRepository @Inject constructor(private val service: ReadmeService) {
 
     fun getRawReadme(languageTag: String): Result<String> = runCatching {
-        when (languageTag) {
-            "zh-CN", "zh-TW" -> service.zh.execute().body() ?: throw NullPointerException()
-            /* en-US */ else -> service.en.execute().body() ?: throw NullPointerException()
+        val call = if (languageTag.startsWith("zh", ignoreCase = true)) {
+            service.zh
+        } else {
+            service.en
         }
+        val response = call.execute()
+        if (!response.isSuccessful) {
+            throw IOException("HTTP ${response.code()}")
+        }
+        response.body() ?: throw IOException("HTTP ${response.code()}")
     }
 }

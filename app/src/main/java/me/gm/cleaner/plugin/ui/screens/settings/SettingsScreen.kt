@@ -4,7 +4,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.filled.Rule
@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,9 +41,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.R
-import me.gm.cleaner.plugin.model.Template
+import me.gm.cleaner.plugin.model.Templates
 import me.gm.cleaner.plugin.ui.components.PreferenceGroup
 import me.gm.cleaner.plugin.ui.components.SectionHeader
 import me.gm.cleaner.plugin.ui.components.TopLevelTopBar
@@ -55,9 +58,10 @@ fun SettingsScreen(
     onTemplatesClick: () -> Unit,
     onBackup: () -> Unit,
     onRootSettingsChange: (String) -> Unit,
-    onTemplateRestore: (String) -> Unit,
+    onTemplateRestore: (String) -> Result<Unit>,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember(rootSpJson) {
         runCatching { JSONObject(rootSpJson ?: "{}") }.getOrDefault(JSONObject())
     }
@@ -95,16 +99,12 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader(
                         title = stringResource(R.string.global_header),
-                        supporting = stringResource(R.string.reject_nonstandard_dir_summary),
                     )
                     PreferenceGroup {
-                        SettingsSwitchItem(
+                        SettingsInfoItem(
                             title = stringResource(R.string.reject_nonstandard_dir_title),
                             summary = stringResource(R.string.reject_nonstandard_dir_summary),
-                            checked = prefs.optBoolean("reject_nonstandard_dir", true),
                             icon = Icons.Default.Settings,
-                            enabled = false,
-                            onCheckedChange = {},
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsSwitchItem(
@@ -174,23 +174,28 @@ fun SettingsScreen(
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsNavItem(
                             title = stringResource(R.string.restore_title),
-                            summary = stringResource(R.string.restore_ok),
+                            summary = stringResource(R.string.restore_summary),
                             icon = Icons.Default.ContentCopy,
                             onClick = {
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 val clip = clipboard.primaryClip
-                                if (clip != null && clip.itemCount > 0) {
-                                    val text = clip.getItemAt(0).text?.toString()
-                                    if (!text.isNullOrEmpty()) {
-                                        try {
-                                            val parsed = JsonParser.parseString(text)
-                                            require(parsed.isJsonArray)
-                                            Template.GSON.fromJson(text, Array<Template>::class.java)
+                                val text = if (clip != null && clip.itemCount > 0) {
+                                    clip.getItemAt(0).text?.toString()
+                                } else {
+                                    null
+                                }
+                                if (text.isNullOrEmpty() || runCatching { Templates(text) }.isFailure) {
+                                    Toast.makeText(context, R.string.restore_fail_invalid, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
                                             onTemplateRestore(text)
-                                            Toast.makeText(context, R.string.restore_ok, Toast.LENGTH_SHORT).show()
-                                        } catch (_: Exception) {
-                                            Toast.makeText(context, R.string.restore_fail_invalid, Toast.LENGTH_SHORT).show()
                                         }
+                                        Toast.makeText(
+                                            context,
+                                            if (result.isSuccess) R.string.restore_ok else R.string.restore_fail_invalid,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
                                     }
                                 }
                             },
@@ -251,6 +256,39 @@ private fun QueryRateLimitDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         },
     )
+}
+
+@Composable
+private fun SettingsInfoItem(
+    title: String,
+    summary: String,
+    icon: ImageVector,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 12.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
 }
 
 @Composable

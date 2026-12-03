@@ -22,11 +22,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.dao.RootPreferences
@@ -50,6 +52,7 @@ class AppListViewModel(
     val isLoading: Boolean
         get() = _appsFlow.value is AppListState.Loading
     private val _appsFlow = MutableStateFlow<AppListState>(AppListState.Loading(0))
+    private var loadJob: Job? = null
 
     private val isHideSystemAppFlow = RootPreferences.isHideSystemAppFlowable.asFlow()
     private val sortByFlow = RootPreferences.sortByFlowable.asFlow()
@@ -83,6 +86,7 @@ class AppListViewModel(
                 is AppListState.Done -> AppListState.Done(
                     transformList(apps.list, filters)
                 )
+                AppListState.Inactive -> AppListState.Inactive
             }
         }
 
@@ -118,6 +122,7 @@ class AppListViewModel(
     private fun currentVisibleList(): List<AppListModel>? = when (val state = _appsFlow.value) {
         is AppListState.Done -> state.list
         is AppListState.Loading -> state.list
+        AppListState.Inactive -> null
     }
 
     fun load(
@@ -127,10 +132,13 @@ class AppListViewModel(
             }
         }
     ) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _appsFlow.value = AppListState.Loading(0, currentVisibleList())
-            while (!withContext(Dispatchers.IO) { binderViewModel.pingBinder() }) {
-                kotlinx.coroutines.delay(500)
+            val active = withContext(Dispatchers.IO) { binderViewModel.pingBinder() }
+            if (!active) {
+                _appsFlow.value = AppListState.Inactive
+                return@launch
             }
             val list = AppListLoader().load(
                 binderViewModel, getApplication<Application>().packageManager, l
@@ -141,18 +149,19 @@ class AppListViewModel(
 
     fun update() {
         viewModelScope.launch {
-            if (!isLoading) {
-                val list = AppListLoader().update(
-                    (_appsFlow.value as AppListState.Done).list, binderViewModel
-                )
-                _appsFlow.value = AppListState.Loading(0, currentVisibleList())
-                _appsFlow.value = AppListState.Done(list)
-            }
+            val done = _appsFlow.value as? AppListState.Done ?: return@launch
+            val list = AppListLoader().update(done.list, binderViewModel)
+            _appsFlow.value = AppListState.Done(list)
         }
     }
 
     init {
         load()
+        viewModelScope.launch {
+            binderViewModel.connectionGeneration.drop(1).collect {
+                load()
+            }
+        }
     }
 
     companion object {
@@ -182,4 +191,6 @@ sealed class AppListState {
     ) : AppListState()
 
     data class Done(val list: List<AppListModel>) : AppListState()
+
+    data object Inactive : AppListState()
 }

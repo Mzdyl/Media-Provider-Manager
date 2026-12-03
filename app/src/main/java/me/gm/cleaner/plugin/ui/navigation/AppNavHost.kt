@@ -1,17 +1,29 @@
 package me.gm.cleaner.plugin.ui.navigation
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.util.SparseArray
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import me.gm.cleaner.plugin.R
+import me.gm.cleaner.plugin.model.SpIdentifiers
 import me.gm.cleaner.plugin.model.Template
 import me.gm.cleaner.plugin.model.Templates
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
@@ -23,8 +35,6 @@ import me.gm.cleaner.plugin.ui.screens.settings.SettingsScreen
 import me.gm.cleaner.plugin.ui.screens.templates.TemplatesScreen
 import me.gm.cleaner.plugin.ui.screens.usagerecord.UsageRecordScreen
 import me.gm.cleaner.plugin.util.collatorComparator
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 fun AppNavHost(
@@ -34,8 +44,11 @@ fun AppNavHost(
     onOpenDrawer: () -> Unit,
     binderViewModel: BinderViewModel = hiltViewModel(),
 ) {
-    // Non-blocking initialization - load data in background without blocking UI
-    LaunchedEffect(binderViewModel) {
+    val scope = rememberCoroutineScope()
+    val connectionGeneration by binderViewModel.connectionGeneration.collectAsStateWithLifecycle()
+
+    // Non-blocking initialization & reload on binder reconnect
+    LaunchedEffect(binderViewModel, connectionGeneration) {
         withContext(Dispatchers.IO) {
             if (binderViewModel.pingBinder()) {
                 binderViewModel.readTemplateSp()
@@ -45,8 +58,8 @@ fun AppNavHost(
     }
 
     val sparseArray by binderViewModel.remoteSpCacheLiveData.observeAsState(SparseArray())
-    val templateJson = sparseArray.get(me.gm.cleaner.plugin.model.SpIdentifiers.TEMPLATE_PREFERENCES)
-    val rootSpJson = sparseArray.get(me.gm.cleaner.plugin.model.SpIdentifiers.ROOT_PREFERENCES)
+    val templateJson = sparseArray.get(SpIdentifiers.TEMPLATE_PREFERENCES)
+    val rootSpJson = sparseArray.get(SpIdentifiers.ROOT_PREFERENCES)
     val templateList: List<Template> = remember(templateJson) {
         runCatching {
             Templates(templateJson).values.sortedWith(collatorComparator { it.templateName })
@@ -104,36 +117,54 @@ fun AppNavHost(
             )
         }
         composable<AppRoute.Settings> {
-            val context = androidx.compose.ui.platform.LocalContext.current
+            val context = LocalContext.current
             SettingsScreen(
                 rootSpJson = rootSpJson,
                 onOpenDrawer = onOpenDrawer,
                 onTemplatesClick = { navController.navigate(AppRoute.Templates) },
                 onBackup = {
-                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    val clip = android.content.ClipData.newPlainText("MediaProviderManagerRules", templateJson)
-                    clipboard.setPrimaryClip(clip)
-                    android.widget.Toast.makeText(context, me.gm.cleaner.plugin.R.string.backup_ok, android.widget.Toast.LENGTH_SHORT).show()
+                    scope.launch {
+                        val freshJson = withContext(Dispatchers.IO) {
+                            if (binderViewModel.pingBinder()) {
+                                binderViewModel.readTemplateSp()
+                            } else {
+                                null
+                            }
+                        }
+                        val hasValidRules = !freshJson.isNullOrEmpty() &&
+                            runCatching { Templates(freshJson).values.isNotEmpty() }.getOrDefault(false)
+                        if (!hasValidRules) {
+                            Toast.makeText(context, R.string.backup_fail_empty, Toast.LENGTH_SHORT).show()
+                        } else {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val clip = ClipData.newPlainText("MediaProviderManagerRules", freshJson)
+                            clipboard.setPrimaryClip(clip)
+                            Toast.makeText(context, R.string.backup_ok, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 },
                 onRootSettingsChange = { newJson ->
                     binderViewModel.writeRootSpAsync(newJson)
                 },
                 onTemplateRestore = { newJson ->
-                    binderViewModel.writeTemplateSpAsync(newJson)
+                    binderViewModel.writeSpResult(SpIdentifiers.TEMPLATE_PREFERENCES, newJson, force = true)
                 },
             )
         }
         composable<AppRoute.Templates> {
             TemplatesScreen(
                 templates = templateList,
+                binderViewModel = binderViewModel,
                 onNavigateBack = { navController.popBackStack() },
                 onCreateTemplate = { navController.navigate(AppRoute.CreateTemplate()) },
                 onDeleteTemplate = { template ->
-                    binderViewModel.writeTemplateSpAsync(
-                        Template.GSON.toJson(
-                            templateList.filterNot { it.templateName == template.templateName }
-                        )
-                    )
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            binderViewModel.updateTemplates { current ->
+                                current.filterNot { it.templateName == template.templateName }
+                            }
+                        }
+                    }
                 },
                 onEditTemplate = { template ->
                     navController.navigate(

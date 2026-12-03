@@ -19,11 +19,12 @@ package me.gm.cleaner.plugin.dao
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
-import android.text.TextUtils
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.util.WeakHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class JsonSharedPreferencesImpl : SharedPreferences {
     private val lock = Any()
@@ -54,6 +55,10 @@ class JsonSharedPreferencesImpl : SharedPreferences {
         }
 
     companion object {
+        private val diskWriteExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "JsonSpWriter").apply { isDaemon = true }
+        }
+
         fun getNames(jo: JSONObject): Array<String>? {
             val length = jo.length()
             if (length == 0) return null
@@ -64,37 +69,53 @@ class JsonSharedPreferencesImpl : SharedPreferences {
     override fun getAll(): Map<String, Any?> = synchronized(lock) {
         buildMap {
             store.keys().forEach { key ->
-                put(key, store.opt(key))
+                if (!store.isNull(key)) {
+                    put(key, store.opt(key))
+                }
             }
         }
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> get(key: String, defValue: T?): T? = synchronized(lock) {
-        val result = store.opt(key) ?: return defValue
-        result as T
+    override fun getString(key: String?, defValue: String?): String? = synchronized(lock) {
+        if (key == null || store.isNull(key)) return defValue
+        store.opt(key) as? String ?: defValue
     }
 
-    override fun getString(key: String?, defValue: String?): String? = get(key!!, defValue)
-
     override fun getStringSet(key: String?, defValues: Set<String>?): Set<String>? = synchronized(lock) {
+        if (key == null || store.isNull(key)) return defValues
         val jsonArray = store.optJSONArray(key) ?: return defValues
-        try {
-            (0 until jsonArray.length()).map { jsonArray[it].toString() }.toSet()
-        } catch (e: JSONException) {
-            throw RuntimeException(e)
+        buildSet {
+            for (i in 0 until jsonArray.length()) {
+                if (!jsonArray.isNull(i)) {
+                    add(jsonArray.opt(i).toString())
+                }
+            }
         }
     }
 
-    override fun getInt(key: String?, defValue: Int): Int = get(key!!, defValue) ?: defValue
+    override fun getInt(key: String?, defValue: Int): Int = synchronized(lock) {
+        if (key == null || store.isNull(key)) return defValue
+        (store.opt(key) as? Number)?.toInt() ?: defValue
+    }
 
-    override fun getLong(key: String?, defValue: Long): Long = get(key!!, defValue) ?: defValue
+    override fun getLong(key: String?, defValue: Long): Long = synchronized(lock) {
+        if (key == null || store.isNull(key)) return defValue
+        (store.opt(key) as? Number)?.toLong() ?: defValue
+    }
 
-    override fun getFloat(key: String?, defValue: Float): Float = get(key!!, defValue) ?: defValue
+    override fun getFloat(key: String?, defValue: Float): Float = synchronized(lock) {
+        if (key == null || store.isNull(key)) return defValue
+        (store.opt(key) as? Number)?.toFloat() ?: defValue
+    }
 
-    override fun getBoolean(key: String?, defValue: Boolean): Boolean = get(key!!, defValue) ?: defValue
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean = synchronized(lock) {
+        if (key == null || store.isNull(key)) return defValue
+        store.opt(key) as? Boolean ?: defValue
+    }
 
-    override fun contains(key: String?): Boolean = synchronized(lock) { key != null && store.has(key) }
+    override fun contains(key: String?): Boolean = synchronized(lock) {
+        key != null && store.has(key) && !store.isNull(key)
+    }
 
     override fun edit(): JsonEditorImpl = JsonEditorImpl { false }
 
@@ -176,11 +197,11 @@ class JsonSharedPreferencesImpl : SharedPreferences {
         private fun commitToMemory(): JSONObject {
             val keysModified = mutableListOf<String>()
             val listenersCopy: Set<SharedPreferences.OnSharedPreferenceChangeListener>
-            
+
             synchronized(lock) {
                 listenersCopy = listeners.keys.toSet()
                 val hasListeners = listenersCopy.isNotEmpty()
-                
+
                 synchronized(editorLock) {
                     if (clear) {
                         modified.clear()
@@ -193,10 +214,10 @@ class JsonSharedPreferencesImpl : SharedPreferences {
                         // setting a value to "null" for a given key is specified to be
                         // equivalent to calling remove on that key.
                         if (v === this@JsonEditorImpl || v == null) {
-                            if (!contains(k)) continue
+                            if (!store.has(k)) continue
                             store.remove(k)
                         } else {
-                            val existingValue = get(k, null as Any?)
+                            val existingValue = if (store.isNull(k)) null else store.opt(k)
                             if (existingValue == v) continue
                             try {
                                 store.put(k, v)
@@ -233,7 +254,7 @@ class JsonSharedPreferencesImpl : SharedPreferences {
 
         override fun apply() {
             val jsonToWriteToDisk = commitToMemory()
-            Thread { commitToDisk(jsonToWriteToDisk) }.start()
+            diskWriteExecutor.execute { commitToDisk(jsonToWriteToDisk) }
         }
     }
 }

@@ -8,23 +8,17 @@
     <string name="app_management">应用管理</string>
     <string name="usage_record">使用记录</string>
     <string name="settings">设置</string>
-    <string name="media_store">媒体存储</string>
     <string name="audio">音频</string>
-    <string name="downloads">下载</string>
-    <string name="files">文件</string>
     <string name="image">图片</string>
-    <string name="images">图片</string>
     <string name="video">视频</string>
     <string name="about">关于</string>
 
     <!-- 模块 -->
     <string name="guide_active">需要支持 Xposed API 102 的框架。启用模块并勾选媒体存储、下载管理器作用域后，请重启相关进程或设备。</string>
     <string name="not_active">未激活</string>
-    <string name="restart_system">重启系统以升级模块</string>
+    <string name="module_not_active_desc">请在 Xposed 管理器中启用模块，勾选媒体存储作用域并重启相关进程。</string>
     <string name="active">已激活并生效</string>
     <string name="active_pending_scope_restart">已激活，待重启作用域</string>
-    <string name="loading">加载中…</string>
-    <string name="enabled_rule_count">已启用 %d 条规则</string>
     <string name="query_times">保留记录中查询 %d 次</string>
     <string name="insert_times">保留记录中尝试插入 %d 次</string>
     <string name="delete_times">保留记录中尝试删除 %d 次</string>
@@ -35,18 +29,13 @@
     <string name="deleted_at">删除于\ </string>
     <string name="and_more">更多 %d 项</string>
     <string name="copied">已复制：%s</string>
-    <string name="add_to_existing_template_title">添加到已有模板：%s</string>
     <string name="remove_from_template">从模板中移除此应用</string>
 
     <!-- 菜单 -->
     <string name="search">搜索</string>
-    <string name="view">查看</string>
-    <string name="sort_title">排序方式</string>
     <string name="menu_sort_by_app_name_title">应用名</string>
     <string name="menu_sort_by_update_time_title">更新时间</string>
     <string name="menu_rule_count">规则数</string>
-    <string name="menu_hide_title">隐藏</string>
-    <string name="menu_hide_system_app_title">系统应用</string>
     <string name="delete">删除</string>
     <string name="pick_date_title">选择日期</string>
     <string name="menu_hide_query_title">查询记录</string>
@@ -54,15 +43,7 @@
     <string name="menu_hide_delete_title">删除记录</string>
     <string name="menu_clear">清空记录</string>
     <string name="refresh">刷新</string>
-    <string name="share">分享</string>
-    <string name="screen_rotation">旋转屏幕</string>
-    <string name="info">信息</string>
     <string name="info_item">%1$s：%2$s</string>
-    <string name="resolution">分辨率</string>
-    <string name="menu_sort_by_path_title">路径</string>
-    <string name="menu_sort_by_date_taken_title">创建日期</string>
-    <string name="menu_sort_by_size_title">大小</string>
-    <string name="scan_external_storage">扫描外部存储空间中的所有文件</string>
 
     <!-- 设置 -->
     <string name="global_header">全局</string>
@@ -80,14 +61,16 @@
     <string name="scoped_header">作用域</string>
     <string name="template_management_title">模板管理</string>
     <string name="applied_app_count">应用到 %d 个应用</string>
+    <string name="clean_uninstalled_apps">清理 %d 个已卸载应用</string>
+    <string name="uninstalled_apps_cleaned">已从模板中移除已卸载应用</string>
     <string name="create_template_title">创建模板</string>
     <string name="edit_template_title">编辑模板</string>
     <string name="template_name_title">模板名</string>
-    <string name="template_name_not_unique">模板名不唯一</string>
     <string name="hook_operation_title">挂钩操作</string>
     <string name="hook_operation_query_label">查询</string>
     <string name="hook_operation_insert_label">插入</string>
     <string name="apply_to_app_title">应用到应用</string>
+    <string name="select_apps">选择应用</string>
     <string name="permitted_media_types_title">允许的媒体类型</string>
     <string name="media_type_playlist_label">播放列表</string>
     <string name="media_type_subtitle_label">字幕</string>
@@ -98,18 +81,11 @@
     <string name="save">保存</string>
     <string name="quit_without_save">更改未保存，您确定要退出吗？</string>
 
-    <!-- 媒体存储 -->
-    <string name="today">今天</string>
-    <string name="yesterday">昨天</string>
-    <string name="rationale_shouldShowRationale">访问其它应用创建的媒体文件需要读取外部存储空间权限</string>
-    <string name="rationale_permanentlyDenied">访问其它应用创建的媒体文件需要读取外部存储空间权限，请在应用信息中手动授予</string>
-    <string name="revoke_self_permission">只显示自己的媒体文件需要撤销应用的读取外部存储空间权限，请在应用信息中手动撤销</string>
-    <string name="unsupported_delete_in_bulk">安卓 Q 的媒体存储不支持批量删除</string>
-
     <!-- 备份与恢复 -->
     <string name="backup_restore_header">备份与恢复</string>
     <string name="backup_title">备份规则到剪贴板</string>
     <string name="restore_title">从剪贴板恢复规则</string>
+    <string name="restore_summary">从剪贴板导入规则 JSON</string>
     <string name="backup_ok">已备份规则到剪贴板</string>
     <string name="backup_fail_empty">备份失败：没有有效的规则</string>
     <string name="restore_ok">规则恢复成功</string>
@@ -163,6 +139,7 @@
     <string name="record_storage_busy">正在等待读取历史记录的操作结束，再继续写入和回收。</string>
     <string name="record_storage_reusable">旧空间已可复用，但此旧库格式不支持增量缩小文件。</string>
     <string name="record_storage_error">记录存储暂不可用，过滤规则仍然生效。</string>
+    <string name="record_storage_dropped">繁忙时已丢弃 %1$d 条记录</string>
     <string name="record_legacy_summary">旧版摘要：未保留明细和拦截状态。</string>
     <string name="record_event_count">已记录 %1$d 次调用</string>
     <string name="record_query_sample">按应用、媒体集合和过滤状态在一分钟内归并；明细来自一次辅助查询采样，不等同于每次调用实际返回的结果。</string>

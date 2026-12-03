@@ -1,5 +1,6 @@
 package me.gm.cleaner.plugin.ui.screens.templates
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,15 +12,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.filled.Rule
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ClearAll
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,7 +32,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,11 +42,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.R
 import me.gm.cleaner.plugin.model.Template
 import me.gm.cleaner.plugin.ui.components.EmptyStateCard
 import me.gm.cleaner.plugin.ui.components.SecondaryTopBar
 import me.gm.cleaner.plugin.ui.components.SectionHeader
+import me.gm.cleaner.plugin.ui.module.BinderViewModel
 import me.gm.cleaner.plugin.ui.screens.templating.templateFilterPathSummary
 import me.gm.cleaner.plugin.ui.screens.templating.templateMediaTypeSummary
 import me.gm.cleaner.plugin.ui.screens.templating.templateOperationSummary
@@ -50,12 +59,48 @@ import me.gm.cleaner.plugin.ui.screens.templating.templateOperationSummary
 @Composable
 fun TemplatesScreen(
     templates: List<Template> = emptyList(),
+    binderViewModel: BinderViewModel,
     onNavigateBack: () -> Unit,
     onCreateTemplate: () -> Unit,
     onDeleteTemplate: (Template) -> Unit,
     onEditTemplate: (Template) -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var templatePendingDelete by remember { mutableStateOf<Template?>(null) }
+    var isCleaning by remember { mutableStateOf(false) }
+
+    val hasAssignedApps = remember(templates) {
+        templates.any { !it.applyToApp.isNullOrEmpty() }
+    }
+    val installedPackageNames by produceState<Set<String>?>(
+        initialValue = null,
+        key1 = hasAssignedApps,
+        key2 = binderViewModel,
+    ) {
+        value = if (!hasAssignedApps) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                if (!binderViewModel.pingBinder()) {
+                    null
+                } else {
+                    binderViewModel.getInstalledPackages(0)
+                        .map { it.packageName }
+                        .toSet()
+                        .takeIf { it.isNotEmpty() }
+                }
+            }
+        }
+    }
+
+    val uninstalledPackages = remember(templates, installedPackageNames) {
+        val installed = installedPackageNames ?: return@remember emptySet<String>()
+        templates.asSequence()
+            .flatMap { it.applyToApp.orEmpty().asSequence() }
+            .filter { it !in installed }
+            .toSet()
+    }
 
     Scaffold(
         topBar = {
@@ -101,11 +146,63 @@ fun TemplatesScreen(
                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         ),
                     ) {
-                        Column(modifier = Modifier.padding(18.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             SectionHeader(
                                 title = stringResource(R.string.template_management_title),
                                 supporting = stringResource(R.string.template_count, templates.size),
                             )
+                            if (uninstalledPackages.isNotEmpty()) {
+                                AssistChip(
+                                    enabled = !isCleaning,
+                                    onClick = {
+                                        if (isCleaning) return@AssistChip
+                                        isCleaning = true
+                                        val orphans = uninstalledPackages
+                                        scope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    binderViewModel.updateTemplates { current ->
+                                                        current.map { template ->
+                                                            val filtered = template.applyToApp
+                                                                ?.filterNot { it in orphans }
+                                                            template.copy(
+                                                                applyToApp = filtered?.ifEmpty { null },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            isCleaning = false
+                                            if (result.isSuccess) {
+                                                Toast.makeText(
+                                                    context,
+                                                    R.string.uninstalled_apps_cleaned,
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.ClearAll,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.clean_uninstalled_apps,
+                                                uninstalledPackages.size,
+                                            ),
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -149,6 +246,7 @@ private fun TemplateItem(
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
+    val appliedAppCount = template.applyToApp.orEmpty().size
     val operationSummary = templateOperationSummary(context, template)
     val mediaTypeSummary = templateMediaTypeSummary(context, template)
     val filterPathSummary = templateFilterPathSummary(context, template)
@@ -171,10 +269,16 @@ private fun TemplateItem(
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
+                    text = stringResource(R.string.applied_app_count, appliedAppCount),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Text(
                     text = operationSummary,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
+                    modifier = Modifier.padding(top = 4.dp),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

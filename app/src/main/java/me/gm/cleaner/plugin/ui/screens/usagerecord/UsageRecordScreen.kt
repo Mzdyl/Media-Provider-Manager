@@ -4,8 +4,6 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.icu.text.DateFormat
-import android.icu.util.TimeZone
 import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
@@ -19,10 +17,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ClearAll
 import androidx.compose.material.icons.filled.DateRange
@@ -68,15 +66,14 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.util.Date
-import java.util.Locale
-import kotlinx.coroutines.launch
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import me.gm.cleaner.plugin.R
 import me.gm.cleaner.plugin.IMediaChangeObserver
+import me.gm.cleaner.plugin.R
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_DELETE
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_INSERT
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_QUERY
@@ -88,6 +85,10 @@ import me.gm.cleaner.plugin.ui.components.TopLevelTopBar
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
 import me.gm.cleaner.plugin.ui.module.usagerecord.UsageRecordState
 import me.gm.cleaner.plugin.ui.module.usagerecord.UsageRecordViewModel
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 @Composable
 fun UsageRecordScreen(
@@ -96,16 +97,19 @@ fun UsageRecordScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val viewModel = remember(binderViewModel) {
-        UsageRecordViewModel(
+    val viewModel: UsageRecordViewModel = viewModel(
+        factory = UsageRecordViewModel.provideFactory(
             context.applicationContext as Application,
             binderViewModel,
-        )
-    }
+        ),
+    )
     val recordsState by viewModel.recordsFlow.collectAsStateWithLifecycle(initialValue = null)
     val isSearching by viewModel.isSearchingFlow.collectAsStateWithLifecycle()
     val searchQuery by viewModel.queryTextFlow.collectAsStateWithLifecycle()
+    val selectedDate by viewModel.selectedDateFlow.collectAsStateWithLifecycle()
     val storageState by viewModel.storageState.collectAsStateWithLifecycle()
+    val droppedCount by viewModel.droppedCount.collectAsStateWithLifecycle()
+    val connectionGeneration by binderViewModel.connectionGeneration.collectAsStateWithLifecycle()
     var showClearConfirmation by remember { mutableStateOf(false) }
     val clearError = stringResource(R.string.record_clear_error)
     var showFilterMenu by remember { mutableStateOf(false) }
@@ -121,10 +125,9 @@ fun UsageRecordScreen(
         }
     }
 
-    LaunchedEffect(viewModel, binderViewModel, observer) {
-        while (!withContext(Dispatchers.IO) { binderViewModel.pingBinder() }) {
-            kotlinx.coroutines.delay(500)
-        }
+    LaunchedEffect(binderViewModel, observer, connectionGeneration) {
+        val connected = withContext(Dispatchers.IO) { binderViewModel.pingBinder() }
+        if (!connected) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             binderViewModel.registerMediaChangeObserver(observer)
         }
@@ -139,40 +142,54 @@ fun UsageRecordScreen(
     }
 
     if (showClearConfirmation) {
-        AlertDialog(onDismissRequest = { showClearConfirmation = false },
+        AlertDialog(
+            onDismissRequest = { showClearConfirmation = false },
             title = { Text(stringResource(R.string.menu_clear)) },
             text = { Text(stringResource(R.string.record_clear_explanation)) },
-            confirmButton = { TextButton(onClick = {
-                showClearConfirmation = false
-                scope.launch {
-                    val result = runCatching { withContext(Dispatchers.IO) { binderViewModel.clearAllTables() } }
-                    if (result.isFailure) snackbarHostState.showSnackbar(clearError)
-                    viewModel.reload()
-                }
-            }) { Text(stringResource(R.string.confirm)) } },
-            dismissButton = { TextButton(onClick = { showClearConfirmation = false }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirmation = false
+                    scope.launch {
+                        val result = runCatching { withContext(Dispatchers.IO) { binderViewModel.clearAllTables() } }
+                        if (result.isFailure) snackbarHostState.showSnackbar(clearError)
+                        viewModel.reload()
+                    }
+                }) { Text(stringResource(R.string.confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmation = false }) { Text(stringResource(R.string.cancel)) }
+            },
         )
     }
 
     if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = selectedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(
                     onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            val pickedDate = Instant.ofEpochMilli(millis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                            viewModel.selectDate(pickedDate)
+                        }
                         showDatePicker = false
-                        viewModel.reload()
                     },
                 ) {
                     Text(stringResource(R.string.confirm))
                 }
             },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
         ) {
-            val state = rememberDatePickerState(initialSelectedDateMillis = viewModel.selectedTime)
-            DatePicker(state = state)
-            LaunchedEffect(state.selectedDateMillis) {
-                state.selectedDateMillis?.let { viewModel.selectedTime = it }
-            }
+            DatePicker(state = datePickerState)
         }
     }
 
@@ -186,13 +203,8 @@ fun UsageRecordScreen(
         initialValue = RootPreferences.isHideDeleteFlowable.value
     )
 
-    val selectedDateStr = remember(viewModel.selectedTime) {
-        DateFormat.getInstanceForSkeleton(
-            DateFormat.YEAR_ABBR_MONTH_DAY,
-            Locale.getDefault(),
-        ).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }.format(Date(viewModel.selectedTime))
+    val selectedDateStr = remember(selectedDate) {
+        selectedDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
     }
 
     Scaffold(
@@ -288,6 +300,13 @@ fun UsageRecordScreen(
                             else -> null
                         }
                         statusMessage?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
+                        if (droppedCount > 0L) {
+                            Text(
+                                text = stringResource(R.string.record_storage_dropped, droppedCount),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         AnimatedVisibility(visible = isSearching) {
                             OutlinedTextField(
                                 value = searchQuery,
@@ -448,8 +467,11 @@ private fun UsageRecordItem(
                     )
                 }
             }
-            Text(recordExplanation(record), style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(start = 44.dp))
+            Text(
+                recordExplanation(record),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(start = 44.dp),
+            )
             record.data.firstOrNull()?.let { firstData ->
                 Text(
                     text = firstData,

@@ -25,9 +25,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,7 +41,10 @@ import me.gm.cleaner.plugin.dao.RootPreferences
 import me.gm.cleaner.plugin.ktx.getValue
 import me.gm.cleaner.plugin.ktx.setValue
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
-import java.util.Calendar
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Optional
 
 class UsageRecordViewModel(
     application: Application,
@@ -47,7 +52,9 @@ class UsageRecordViewModel(
 ) : AndroidViewModel(application) {
     private val tag = "MPM/UsageRecordVM"
     private val _storageState = MutableStateFlow("starting")
-    val storageState = _storageState.asStateFlow()
+    val storageState: StateFlow<String> = _storageState.asStateFlow()
+    private val _droppedCount = MutableStateFlow(0L)
+    val droppedCount: StateFlow<Long> = _droppedCount.asStateFlow()
 
     private val _isSearchingFlow: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val isSearchingFlow: StateFlow<Boolean> = _isSearchingFlow.asStateFlow()
@@ -55,10 +62,12 @@ class UsageRecordViewModel(
     private val _queryTextFlow: MutableStateFlow<String> = MutableStateFlow("")
     val queryTextFlow: StateFlow<String> = _queryTextFlow.asStateFlow()
     var queryText: String by _queryTextFlow
-    private val _selectedTimeFlow: MutableStateFlow<Long> =
-        MutableStateFlow(System.currentTimeMillis())
-    var selectedTime: Long by _selectedTimeFlow
-    val calendar: Calendar = Calendar.getInstance()
+    private val _selectedDateFlow: MutableStateFlow<LocalDate> = MutableStateFlow(LocalDate.now())
+    val selectedDateFlow: StateFlow<LocalDate> = _selectedDateFlow.asStateFlow()
+
+    fun selectDate(date: LocalDate) {
+        _selectedDateFlow.value = date
+    }
 
     private val _recordsFlow = MutableStateFlow<UsageRecordState>(UsageRecordState.Loading)
     val recordsFlow =
@@ -70,8 +79,8 @@ class UsageRecordViewModel(
                     if (isSearching) {
                         sequence = sequence.filter {
                             it.data.any { data -> data.contains(queryText, true) } ||
-                                    it.label?.contains(queryText, true) == true ||
-                                    it.packageName.contains(queryText, true)
+                                it.label?.contains(queryText, true) == true ||
+                                it.packageName.contains(queryText, true)
                         }
                     }
                     UsageRecordState.Done(sequence.toList())
@@ -80,24 +89,14 @@ class UsageRecordViewModel(
         }
 
     /**
-     * Find the start and the end time millis of a day.
-     * @param timeMillis any time millis in that day
+     * Find the start and the end epoch millis of a local calendar day.
      */
-    private fun calculateSelectedTime(timeMillis: Long): Pair<Long, Long> =
-        with(calendar) {
-            timeInMillis = timeMillis
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            val start = timeInMillis
-            set(Calendar.HOUR_OF_DAY, 23)
-            set(Calendar.MINUTE, 59)
-            set(Calendar.SECOND, 59)
-            set(Calendar.MILLISECOND, 999)
-            val end = timeInMillis
-            return start to end
-        }
+    private fun calculateSelectedTime(date: LocalDate): Pair<Long, Long> {
+        val zone = ZoneId.systemDefault()
+        val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1
+        return start to end
+    }
 
     private suspend inline fun queryRecord(
         start: Long, end: Long, operations: List<Int>
@@ -128,16 +127,18 @@ class UsageRecordViewModel(
         return@withContext emptyList()
     }
 
-    // Cache for package info to avoid repeated Binder calls (thread-safe)
-    private val packageInfoCache = java.util.concurrent.ConcurrentHashMap<String, PackageInfo?>()
+    // Cache for package info to avoid repeated Binder calls (supports negative lookups safely)
+    private val packageInfoCache = HashMap<String, Optional<PackageInfo>>()
 
     private suspend fun load(
         start: Long, end: Long,
         isHideQuery: Boolean, isHideInsert: Boolean, isHideDelete: Boolean
     ): UsageRecordState = withContext(Dispatchers.IO) {
-        _storageState.value = runCatching {
-            org.json.JSONObject(binderViewModel.recordStorageStatus()).optString("state", "error")
-        }.getOrDefault("error")
+        val statusJson = runCatching {
+            JSONObject(binderViewModel.recordStorageStatus())
+        }.getOrNull()
+        _storageState.value = statusJson?.optString("state", "error") ?: "error"
+        _droppedCount.value = statusJson?.optLong("dropped", 0L) ?: 0L
         val packageManager = getApplication<Application>().packageManager
         val operations = mutableListOf<Int>()
         if (!isHideQuery) {
@@ -149,19 +150,25 @@ class UsageRecordViewModel(
         if (!isHideDelete) {
             operations += OP_DELETE
         }
-        val records = queryRecord(start, end, operations).mapNotNull { record ->
-            // Use cache to avoid repeated lookups
-            val pi = packageInfoCache.getOrPut(record.packageName) {
-                runCatching {
+        val records = queryRecord(start, end, operations).map { record ->
+            val cached = synchronized(packageInfoCache) {
+                packageInfoCache[record.packageName]
+            }
+            val pi = if (cached != null) {
+                cached.orElse(null)
+            } else {
+                val resolved = runCatching {
                     // Try local PackageManager first (faster than Binder)
                     packageManager.getPackageInfo(record.packageName, 0)
                 }.getOrNull() ?: binderViewModel.getPackageInfo(record.packageName)
+                synchronized(packageInfoCache) {
+                    packageInfoCache[record.packageName] = Optional.ofNullable(resolved)
+                }
+                resolved
             }
-            if (pi != null) {
-                record.packageInfo = pi
-                record.label = packageManager.getApplicationLabel(pi.applicationInfo!!).toString()
-                record
-            } else null
+            record.packageInfo = pi
+            record.label = pi?.applicationInfo?.loadLabel(packageManager)?.toString()
+            record
         }
         UsageRecordState.Done(records)
     }
@@ -169,16 +176,18 @@ class UsageRecordViewModel(
     private val isHideQueryFlow: StateFlow<Boolean> = RootPreferences.isHideQueryFlowable.asFlow()
     private val isHideInsertFlow: StateFlow<Boolean> = RootPreferences.isHideInsertFlowable.asFlow()
     private val isHideDeleteFlow: StateFlow<Boolean> = RootPreferences.isHideDeleteFlowable.asFlow()
+    private var reloadJob: Job? = null
 
     fun reload() {
+        reloadJob?.cancel()
         _recordsFlow.value = UsageRecordState.Loading
-        viewModelScope.launch {
-            val (start, end) = calculateSelectedTime(selectedTime)
+        reloadJob = viewModelScope.launch {
+            val (start, end) = calculateSelectedTime(_selectedDateFlow.value)
             _recordsFlow.value = load(
                 start, end,
                 isHideQueryFlow.value,
                 isHideInsertFlow.value,
-                isHideDeleteFlow.value
+                isHideDeleteFlow.value,
             )
         }
     }
@@ -189,20 +198,28 @@ class UsageRecordViewModel(
             isHideQueryFlow,
             isHideInsertFlow,
             isHideDeleteFlow,
-            _selectedTimeFlow,
-        ) { isHideQuery, isHideInsert, isHideDelete, selectedTime ->
-            val (start, end) = calculateSelectedTime(selectedTime)
-            load(start, end, isHideQuery, isHideInsert, isHideDelete)
-        }.collect {
-            _recordsFlow.value = it
+            _selectedDateFlow,
+        ) { isHideQuery, isHideInsert, isHideDelete, selectedDate ->
+            UsageRecordQueryParams(selectedDate, isHideQuery, isHideInsert, isHideDelete)
+        }.collectLatest { params ->
+            _recordsFlow.value = UsageRecordState.Loading
+            val (start, end) = calculateSelectedTime(params.date)
+            _recordsFlow.value = load(
+                start,
+                end,
+                params.isHideQuery,
+                params.isHideInsert,
+                params.isHideDelete,
+            )
         }
     }
 
     override fun onCleared() {
         super.onCleared()
-        // Clear package info cache to free memory
-        packageInfoCache.clear()
-        // Cancel filter preferences job
+        synchronized(packageInfoCache) {
+            packageInfoCache.clear()
+        }
+        reloadJob?.cancel()
         filterPreferencesJob.cancel()
     }
 
@@ -217,6 +234,13 @@ class UsageRecordViewModel(
         }
     }
 }
+
+private data class UsageRecordQueryParams(
+    val date: LocalDate,
+    val isHideQuery: Boolean,
+    val isHideInsert: Boolean,
+    val isHideDelete: Boolean,
+)
 
 sealed class UsageRecordState {
     data object Loading : UsageRecordState()

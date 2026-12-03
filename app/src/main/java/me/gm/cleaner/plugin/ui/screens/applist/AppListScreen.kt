@@ -11,35 +11,41 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Web
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.Icon
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.livedata.observeAsState
-import androidx.compose.ui.Alignment
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.ui.draw.clip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.R
 import me.gm.cleaner.plugin.dao.RootPreferences
 import me.gm.cleaner.plugin.model.SpIdentifiers
@@ -58,6 +64,7 @@ fun AppListScreen(
     onAppClick: (packageName: String, label: String) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val viewModel: AppListViewModel = viewModel(
         factory = AppListViewModel.provideFactory(
             context.applicationContext as Application,
@@ -106,15 +113,37 @@ fun AppListScreen(
                         .padding(paddingValues),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(modifier = Modifier.padding(16.dp))
-                        if (state is AppListState.Loading) {
-                            Text(
-                                text = "${state.progress}%",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                    }
+                    CircularProgressIndicator(modifier = Modifier.padding(16.dp))
+                }
+            }
+
+            AppListState.Inactive -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddingValues)
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EmptyStateCard(
+                        title = stringResource(R.string.not_active),
+                        subtitle = stringResource(R.string.module_not_active_desc),
+                        icon = Icons.Outlined.Apps,
+                        action = {
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            binderViewModel.refreshBinder()
+                                        }
+                                        viewModel.load()
+                                    }
+                                },
+                            ) {
+                                Text(text = stringResource(R.string.retry))
+                            }
+                        },
+                    )
                 }
             }
 
@@ -173,6 +202,7 @@ private fun AppListContent(
     val displayedList = when (state) {
         is AppListState.Loading -> state.list
         is AppListState.Done -> state.list
+        AppListState.Inactive -> null
     }.orEmpty()
     PullToRefreshBox(
         isRefreshing = state is AppListState.Loading && state.list != null,
@@ -295,7 +325,7 @@ private fun AppListItem(
                 )
             }
             if (showRuleCount && app.ruleCount > 0) {
-                androidx.compose.material3.AssistChip(
+                AssistChip(
                     onClick = onClick,
                     label = { Text("${app.ruleCount}", style = MaterialTheme.typography.labelMedium) },
                 )

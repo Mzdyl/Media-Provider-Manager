@@ -16,28 +16,37 @@
 
 package me.gm.cleaner.plugin.ui.screens.createtemplate
 
+import android.annotation.SuppressLint
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.provider.MediaStore.Files.FileColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.provider.MediaStore.Files.FileColumns
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,11 +54,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,23 +71,44 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.R
-import me.gm.cleaner.plugin.model.Template
 import me.gm.cleaner.plugin.model.FilterPathDisplay
+import me.gm.cleaner.plugin.model.Template
 import me.gm.cleaner.plugin.model.TemplateEditor
+import me.gm.cleaner.plugin.ui.components.AppIcon
 import me.gm.cleaner.plugin.ui.components.PreferenceGroup
 import me.gm.cleaner.plugin.ui.components.SecondaryTopBar
 import me.gm.cleaner.plugin.ui.components.SectionHeader
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
 import me.gm.cleaner.plugin.ui.screens.templating.hookOperationLabel
 import me.gm.cleaner.plugin.ui.screens.templating.mediaTypeLabel
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import me.gm.cleaner.plugin.util.collatorComparator
 
 private const val MEDIA_TYPE_PLAYLIST = 4
+
+@SuppressLint("InlinedApi")
+private val SUPPORTED_MEDIA_TYPES = listOf(
+    MEDIA_TYPE_PLAYLIST,
+    FileColumns.MEDIA_TYPE_SUBTITLE,
+    FileColumns.MEDIA_TYPE_AUDIO,
+    FileColumns.MEDIA_TYPE_VIDEO,
+    FileColumns.MEDIA_TYPE_IMAGE,
+    FileColumns.MEDIA_TYPE_DOCUMENT,
+    FileColumns.MEDIA_TYPE_NONE,
+)
+
+private data class PickableApp(
+    val packageName: String,
+    val label: String,
+    val packageInfo: PackageInfo?,
+    val isSystemApp: Boolean,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,14 +127,17 @@ fun CreateTemplateScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val isEditing = originalTemplateName != null
     val initialOperations = hookOperation ?: listOf("query", "insert")
+    val initialPackageNames = packageNames?.distinct().orEmpty()
     val initialMediaTypes = permittedMediaTypes?.mapNotNull { it.toIntOrNull() }.orEmpty()
     val initialPaths = filterPaths?.distinct().orEmpty()
     var name by rememberSaveable { mutableStateOf(templateName.orEmpty()) }
     var selectedOperations by rememberSaveable { mutableStateOf(initialOperations) }
+    var selectedPackageNames by rememberSaveable { mutableStateOf(initialPackageNames) }
     var selectedMediaTypes by rememberSaveable { mutableStateOf(initialMediaTypes) }
     var selectedFilterPaths by rememberSaveable { mutableStateOf(initialPaths) }
     var isSaving by remember { mutableStateOf(false) }
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+    var showAppPickerDialog by rememberSaveable { mutableStateOf(false) }
     var pathEditorOpen by rememberSaveable { mutableStateOf(false) }
     var editingPath by rememberSaveable { mutableStateOf<String?>(null) }
     var pathInput by rememberSaveable { mutableStateOf("") }
@@ -110,9 +147,12 @@ fun CreateTemplateScreen(
     LaunchedEffect(errorMessage) {
         errorMessage?.let { snackbarHostState.showSnackbar(it) }
     }
+    val appsChanged = selectedPackageNames.toSet() != initialPackageNames.toSet()
     val hasChanges = name != templateName.orEmpty() ||
         selectedOperations.toSet() != initialOperations.toSet() ||
-        selectedMediaTypes.toSet() != initialMediaTypes.toSet() || selectedFilterPaths != initialPaths
+        appsChanged ||
+        selectedMediaTypes.toSet() != initialMediaTypes.toSet() ||
+        selectedFilterPaths != initialPaths
     val requestBack: () -> Unit = {
         if (!isSaving) {
             if (hasChanges) showDiscardDialog = true else onNavigateBack()
@@ -121,15 +161,6 @@ fun CreateTemplateScreen(
     BackHandler { requestBack() }
 
     val hookOperations = listOf("query", "insert")
-    val mediaTypes = listOf(
-        MEDIA_TYPE_PLAYLIST,
-        FileColumns.MEDIA_TYPE_SUBTITLE,
-        FileColumns.MEDIA_TYPE_AUDIO,
-        FileColumns.MEDIA_TYPE_VIDEO,
-        FileColumns.MEDIA_TYPE_IMAGE,
-        FileColumns.MEDIA_TYPE_DOCUMENT,
-        FileColumns.MEDIA_TYPE_NONE,
-    )
     val openDocumentTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
@@ -148,10 +179,11 @@ fun CreateTemplateScreen(
             errorResource = R.string.template_save_validation
             return
         }
+        val normalizedApps = selectedPackageNames.ifEmpty { null }
         val draft = Template(
             templateName = name.trim(),
             hookOperation = selectedOperations,
-            applyToApp = packageNames,
+            applyToApp = normalizedApps,
             permittedMediaTypes = selectedMediaTypes.ifEmpty { null },
             filterPath = selectedFilterPaths.ifEmpty { null },
         )
@@ -161,7 +193,19 @@ fun CreateTemplateScreen(
             try {
                 withContext(Dispatchers.IO) {
                     binderViewModel.updateTemplates { existing ->
-                        TemplateEditor.save(existing, originalTemplateName, draft)
+                        val saved = TemplateEditor.save(existing, originalTemplateName, draft)
+                        if (originalTemplateName != null && appsChanged) {
+                            val targetName = draft.templateName
+                            saved.map { template ->
+                                if (template.templateName == targetName) {
+                                    template.copy(applyToApp = normalizedApps)
+                                } else {
+                                    template
+                                }
+                            }
+                        } else {
+                            saved
+                        }
                     }
                 }
                 onNavigateBack()
@@ -198,7 +242,8 @@ fun CreateTemplateScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { paddingValues ->
         Column(
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
@@ -206,12 +251,12 @@ fun CreateTemplateScreen(
         ) {
             errorResource?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
             Text(
-                stringResource(R.string.template_scope_hint, packageNames.orEmpty().size),
+                stringResource(R.string.template_scope_hint, selectedPackageNames.size),
                 style = MaterialTheme.typography.bodySmall,
             )
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionHeader(title = stringResource(R.string.template_name_title))
-                PreferenceGroup(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
+                PreferenceGroup(contentPadding = PaddingValues(16.dp)) {
                     OutlinedTextField(
                         enabled = !isSaving,
                         value = name,
@@ -220,6 +265,43 @@ fun CreateTemplateScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                     )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionHeader(title = stringResource(R.string.apply_to_app_title))
+                PreferenceGroup {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isSaving) { showAppPickerDialog = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Apps,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 12.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.select_apps),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                text = stringResource(R.string.apps_selected_count, selectedPackageNames.size),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
@@ -283,13 +365,14 @@ fun CreateTemplateScreen(
                     }
                 }
             }
+
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionHeader(
                     title = stringResource(R.string.permitted_media_types_title),
                     supporting = stringResource(R.string.media_types_hint),
                 )
                 PreferenceGroup {
-                    mediaTypes.forEachIndexed { index, value ->
+                    SUPPORTED_MEDIA_TYPES.forEachIndexed { index, value ->
                         TemplateToggleRow(
                             enabled = !isSaving,
                             checked = value in selectedMediaTypes,
@@ -302,7 +385,7 @@ fun CreateTemplateScreen(
                                 }
                             },
                         )
-                        if (index != mediaTypes.lastIndex) {
+                        if (index != SUPPORTED_MEDIA_TYPES.lastIndex) {
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         }
                     }
@@ -310,6 +393,19 @@ fun CreateTemplateScreen(
             }
         }
     }
+
+    if (showAppPickerDialog) {
+        TargetAppPickerDialog(
+            binderViewModel = binderViewModel,
+            initialSelection = selectedPackageNames.toSet(),
+            onDismiss = { showAppPickerDialog = false },
+            onConfirm = { updated ->
+                selectedPackageNames = updated.sorted()
+                showAppPickerDialog = false
+            },
+        )
+    }
+
     if (showDiscardDialog) {
         AlertDialog(
             onDismissRequest = { showDiscardDialog = false },
@@ -325,6 +421,7 @@ fun CreateTemplateScreen(
             },
         )
     }
+
     if (pathEditorOpen) {
         AlertDialog(
             onDismissRequest = { pathEditorOpen = false },
@@ -357,7 +454,198 @@ fun CreateTemplateScreen(
             },
         )
     }
+}
 
+@Composable
+private fun TargetAppPickerDialog(
+    binderViewModel: BinderViewModel,
+    initialSelection: Set<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit,
+) {
+    val context = LocalContext.current
+    var searchQuery by remember { mutableStateOf("") }
+    var hideSystemApps by remember { mutableStateOf(true) }
+    var draftSelection by remember(initialSelection) { mutableStateOf(initialSelection) }
+
+    val allApps by produceState<List<PickableApp>?>(
+        initialValue = null,
+        key1 = binderViewModel,
+        key2 = initialSelection,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            val installed = if (binderViewModel.pingBinder()) {
+                binderViewModel.getInstalledPackages(0)
+            } else {
+                emptyList()
+            }
+            val systemFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+            val installedByPkg = installed.associateBy { it.packageName }
+            val result = mutableListOf<PickableApp>()
+            installed.forEach { pi ->
+                val appInfo = pi.applicationInfo
+                val label = appInfo?.let { pm.getApplicationLabel(it).toString() } ?: pi.packageName
+                val isSystem = ((appInfo?.flags ?: 0) and systemFlags) != 0
+                result += PickableApp(
+                    packageName = pi.packageName,
+                    label = label,
+                    packageInfo = pi,
+                    isSystemApp = isSystem,
+                )
+            }
+            initialSelection.forEach { pkg ->
+                if (pkg !in installedByPkg) {
+                    result += PickableApp(
+                        packageName = pkg,
+                        label = pkg,
+                        packageInfo = null,
+                        isSystemApp = false,
+                    )
+                }
+            }
+            result.sortedWith(collatorComparator { it.label })
+        }
+    }
+
+    val filteredApps = remember(allApps, searchQuery, hideSystemApps, draftSelection) {
+        val list = allApps ?: return@remember emptyList()
+        val query = searchQuery.trim()
+        list.filter { app ->
+            val keepBySystem = !hideSystemApps || !app.isSystemApp || app.packageName in draftSelection
+            val keepByQuery = query.isEmpty() ||
+                app.label.contains(query, ignoreCase = true) ||
+                app.packageName.contains(query, ignoreCase = true)
+            keepBySystem && keepByQuery
+        }.sortedByDescending { it.packageName in draftSelection }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.select_apps)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text(stringResource(R.string.search)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { hideSystemApps = !hideSystemApps }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = hideSystemApps,
+                        onCheckedChange = null,
+                    )
+                    Text(
+                        text = stringResource(R.string.hide_system_apps),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+                when {
+                    allApps == null -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 160.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+
+                    filteredApps.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.no_apps_found),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp),
+                        ) {
+                            items(filteredApps, key = { it.packageName }) { app ->
+                                val selected = app.packageName in draftSelection
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            draftSelection = if (selected) {
+                                                draftSelection - app.packageName
+                                            } else {
+                                                draftSelection + app.packageName
+                                            }
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    AppIcon(
+                                        packageInfo = app.packageInfo,
+                                        modifier = Modifier.size(32.dp),
+                                        fallbackIcon = Icons.Outlined.Apps,
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 10.dp),
+                                    ) {
+                                        Text(
+                                            text = app.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = app.packageName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Checkbox(
+                                        checked = selected,
+                                        onCheckedChange = null,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(draftSelection) }) {
+                Text(stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }
 
 @Composable
