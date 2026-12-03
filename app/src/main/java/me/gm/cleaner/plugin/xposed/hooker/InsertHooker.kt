@@ -16,6 +16,7 @@
 
 package me.gm.cleaner.plugin.xposed.hooker
 
+import android.annotation.SuppressLint
 import android.content.ClipDescription
 import android.content.ContentValues
 import android.net.Uri
@@ -26,13 +27,14 @@ import android.provider.MediaStore
 import android.text.TextUtils
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedInterface.Hooker
-import me.gm.cleaner.plugin.xposed.util.Reflection
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_INSERT
 import me.gm.cleaner.plugin.dao.MediaProviderRecord
 import me.gm.cleaner.plugin.util.L
 import me.gm.cleaner.plugin.xposed.ManagerService
 import me.gm.cleaner.plugin.xposed.util.MimeUtils
+import me.gm.cleaner.plugin.xposed.util.Reflection
 import java.io.File
+import java.util.Locale
 
 class InsertHooker(private val service: ManagerService) : Hooker, MediaProviderHooker {
     override fun intercept(chain: Chain): Any? {
@@ -79,6 +81,10 @@ class InsertHooker(private val service: ManagerService) : Hooker, MediaProviderH
         val callingPackage = param.callingPackage
         if (callingPackage.isEmpty()) return false
 
+        val filteredTemplates = service.ruleSp.templates.getFilteredTemplates("insert", callingPackage)
+        val recordingEnabled = service.recordingEnabled
+        if (filteredTemplates.isEmpty() && !recordingEnabled) return false
+
         // Android 16 compatibility: Skip if this is an Android/data directory operation
         // to avoid interfering with app private storage directory creation
         val inspectionValues = ContentValues(values)
@@ -101,17 +107,20 @@ class InsertHooker(private val service: ManagerService) : Hooker, MediaProviderH
         }
 
         /** INTERCEPT */
-        val filteredTemplates = service.ruleSp.templates.getFilteredTemplates("insert", callingPackage)
-        val shouldIntercept = service.ruleSp.templates.shouldIntercept(
-            filteredTemplates,
-            data,
-            mimeType,
-        )
+        val shouldIntercept = if (filteredTemplates.isNotEmpty()) {
+            service.ruleSp.templates.shouldIntercept(
+                filteredTemplates,
+                data,
+                mimeType,
+            )
+        } else {
+            false
+        }
 
         // Recording failure must not undo a successfully evaluated insert restriction.
         try {
             /** RECORD - use async insert */
-            if (service.recordingEnabled) {
+            if (recordingEnabled) {
                 service.insertRecordAsync(
                     MediaProviderRecord(
                         0,
@@ -135,30 +144,37 @@ class InsertHooker(private val service: ManagerService) : Hooker, MediaProviderH
         !values.containsKey(MediaStore.MediaColumns.DATA) ||
             values.getAsString(MediaStore.MediaColumns.DATA).isNullOrEmpty()
 
-    /**
-     * Check if the operation targets Android/data or Android/obb directories.
-     * These are app-private storage directories that should not be intercepted
-     * to avoid breaking app storage access on Android 16+.
-     */
-    private fun isAndroidDataOperation(relativePath: String?): Boolean {
-        if (relativePath.isNullOrEmpty()) return false
-        val normalizedPath = relativePath.lowercase().trimEnd('/')
-        return normalizedPath.startsWith("android/data/") ||
-               normalizedPath.startsWith("android/obb/") ||
-               normalizedPath == "android/data" ||
-               normalizedPath == "android/obb"
-    }
-
+    @SuppressLint("InlinedApi")
     private fun ensureUniqueFileColumns(
         thisObject: Any, match: Int, uri: Uri, values: ContentValues, mimeType: String?
     ) {
+        val initialDisplayName = values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME)
+        val mimeTypeFromExt = if (TextUtils.isEmpty(initialDisplayName)) {
+            null
+        } else {
+            MimeUtils.resolveMimeType(File(initialDisplayName))
+                .takeUnless { it == ClipDescription.MIMETYPE_UNKNOWN }
+        }
+        val effectiveMime = mimeType?.takeIf { it.isNotEmpty() } ?: mimeTypeFromExt
+
         var defaultMimeType = ClipDescription.MIMETYPE_UNKNOWN
         var defaultPrimary = Environment.DIRECTORY_DOWNLOADS
         var defaultSecondary: String? = null
         when (match) {
             MediaTables.AUDIO_MEDIA, MediaTables.AUDIO_MEDIA_ID -> {
                 defaultMimeType = "audio/mpeg"
-                defaultPrimary = Environment.DIRECTORY_MUSIC
+                defaultPrimary = if (
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    (
+                        (values.getAsInteger("is_recording") ?: 0) != 0 ||
+                            MimeUtils.equalIgnoreCase(effectiveMime, "audio/3gpp") ||
+                            MimeUtils.equalIgnoreCase(effectiveMime, "audio/amr")
+                    )
+                ) {
+                    Environment.DIRECTORY_RECORDINGS
+                } else {
+                    Environment.DIRECTORY_MUSIC
+                }
             }
 
             MediaTables.VIDEO_MEDIA, MediaTables.VIDEO_MEDIA_ID -> {
@@ -199,8 +215,17 @@ class InsertHooker(private val service: ManagerService) : Hooker, MediaProviderH
             }
         }
         // Give ourselves reasonable defaults when missing
-        if (TextUtils.isEmpty(values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME))) {
+        if (TextUtils.isEmpty(initialDisplayName)) {
             values.put(MediaStore.MediaColumns.DISPLAY_NAME, System.currentTimeMillis().toString())
+        }
+        // Resolve MIME type before calling buildUniqueFile so null is never passed.
+        val resolvedMimeType = when {
+            !mimeType.isNullOrEmpty() -> mimeType
+            mimeTypeFromExt != null -> mimeTypeFromExt
+            else -> defaultMimeType
+        }
+        if (TextUtils.isEmpty(values.getAsString(MediaStore.MediaColumns.MIME_TYPE))) {
+            values.put(MediaStore.MediaColumns.MIME_TYPE, resolvedMimeType)
         }
         // Use default directories when missing
         if (TextUtils.isEmpty(values.getAsString(MediaStore.MediaColumns.RELATIVE_PATH))) {
@@ -235,7 +260,7 @@ class InsertHooker(private val service: ManagerService) : Hooker, MediaProviderH
 
                 var res = File(values.getAsString(MediaStore.MediaColumns.DATA))
                 res = Reflection.callStaticMethod(
-                    fileUtilsClass, "buildUniqueFile", res.parentFile, mimeType, res.name
+                    fileUtilsClass, "buildUniqueFile", res.parentFile, resolvedMimeType, res.name
                 ) as File
 
                 values.put(MediaStore.MediaColumns.DATA, res.absolutePath)
@@ -266,29 +291,29 @@ class InsertHooker(private val service: ManagerService) : Hooker, MediaProviderH
                 Environment::class.java, "buildPath", res, relativePath
             ) as File
             res = Reflection.callStaticMethod(
-                FileUtils::class.java, "buildUniqueFile", res, mimeType, displayName
+                FileUtils::class.java, "buildUniqueFile", res, resolvedMimeType, displayName
             ) as File
 
             values.put(MediaStore.MediaColumns.DATA, res.absolutePath)
-        }
-
-        val displayName = values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME)
-        val mimeTypeFromExt = if (TextUtils.isEmpty(displayName)) null
-        else MimeUtils.resolveMimeType(File(displayName))
-        if (TextUtils.isEmpty(values.getAsString(MediaStore.MediaColumns.MIME_TYPE))) {
-            // Extract the MIME type from the display name if we couldn't resolve it from the
-            // raw path
-            if (mimeTypeFromExt != null) {
-                values.put(MediaStore.MediaColumns.MIME_TYPE, mimeTypeFromExt)
-            } else {
-                // We couldn't resolve mimeType, it means that both display name and MIME type
-                // were missing in values, so we use defaultMimeType.
-                values.put(MediaStore.MediaColumns.MIME_TYPE, defaultMimeType)
-            }
         }
     }
 
     companion object {
         private const val DIRECTORY_THUMBNAILS = ".thumbnails"
+
+        /**
+         * Check if the operation targets Android/data or Android/obb directories.
+         * Normalizes backslashes and dot segments so traversal paths cannot spoof or evade the check.
+         */
+        internal fun isAndroidDataOperation(relativePath: String?): Boolean {
+            if (relativePath.isNullOrEmpty()) return false
+            val normalizedPath = me.gm.cleaner.plugin.xposed.util.FileUtils
+                .normalizePath("/" + relativePath.replace('\\', '/'))
+                .lowercase(Locale.ROOT)
+            return normalizedPath == "/android/data" ||
+                normalizedPath.startsWith("/android/data/") ||
+                normalizedPath == "/android/obb" ||
+                normalizedPath.startsWith("/android/obb/")
+        }
     }
 }

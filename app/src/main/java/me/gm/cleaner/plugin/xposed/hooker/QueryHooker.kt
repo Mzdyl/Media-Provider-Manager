@@ -16,6 +16,7 @@
 
 package me.gm.cleaner.plugin.xposed.hooker
 
+import android.annotation.SuppressLint
 import android.content.ContentResolver
 import android.database.Cursor
 import android.database.MatrixCursor
@@ -23,23 +24,24 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
 import androidx.core.os.bundleOf
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedInterface.Hooker
+import me.gm.cleaner.plugin.BuildConfig
+import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_QUERY
+import me.gm.cleaner.plugin.dao.MediaProviderRecord
+import me.gm.cleaner.plugin.model.Template
+import me.gm.cleaner.plugin.recording.RecordPolicy
+import me.gm.cleaner.plugin.util.L
+import me.gm.cleaner.plugin.xposed.ManagerService
 import me.gm.cleaner.plugin.xposed.hooker.QueryCircuitBreaker.Companion.RECOVERED
 import me.gm.cleaner.plugin.xposed.hooker.QueryCircuitBreaker.Companion.TRIPPED
 import me.gm.cleaner.plugin.xposed.hooker.QueryCircuitBreaker.Companion.TRIPPED_NOW
 import me.gm.cleaner.plugin.xposed.util.Reflection
-import me.gm.cleaner.plugin.BuildConfig
-import me.gm.cleaner.plugin.recording.RecordPolicy
-import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_QUERY
-import me.gm.cleaner.plugin.dao.MediaProviderRecord
-import me.gm.cleaner.plugin.model.Template
-import me.gm.cleaner.plugin.util.L
-import me.gm.cleaner.plugin.xposed.ManagerService
 import java.util.concurrent.ConcurrentHashMap
 import java.util.function.Consumer
 import java.util.function.Function
@@ -96,17 +98,32 @@ class QueryHooker(
             return ClientQuery(handleClientQuery(projection, resolveQueryArgs(param, uri, queryArgs, callingPackage)))
         }
 
-        // Rate check before any reflection, template lookup or bundle copy: a runaway caller must
-        // pay for nothing but its own counter (2026-10-25 incident: 380 queries/s from one app).
-        when (service.queryCircuitBreaker.record(callingPackage)) {
+        // Fast-path exit when neither rules nor recording apply: zero reflection and zero breaker work.
+        val templates = service.ruleSp.templates.getFilteredTemplates("query", callingPackage)
+        val recordingEnabled = service.recordingEnabled
+        if (templates.isEmpty() && !recordingEnabled) return null
+
+        // Rate check before reflection or bundle copy: unregulated runaway callers bypass completely,
+        // while regulated packages throttle diagnostic recording while keeping SQL filtering active.
+        val regulated = templates.isNotEmpty()
+        val shouldRecord = when (service.queryCircuitBreaker.record(callingPackage)) {
             TRIPPED -> {
-                recordCircuitEvent(callingPackage, tripped = true)
-                return Bypassed
+                recordCircuitEvent(callingPackage, tripped = true, regulated = regulated)
+                if (!regulated) return Bypassed
+                false
             }
 
-            TRIPPED_NOW -> return Bypassed
+            TRIPPED_NOW -> {
+                if (!regulated) return Bypassed
+                false
+            }
 
-            RECOVERED -> recordCircuitEvent(callingPackage, tripped = false)
+            RECOVERED -> {
+                recordCircuitEvent(callingPackage, tripped = false, regulated = regulated)
+                recordingEnabled
+            }
+
+            else -> recordingEnabled
         }
 
         val table = try {
@@ -115,15 +132,65 @@ class QueryHooker(
             dlog("Skipping query hook because matchUri failed for $uri: $t")
             return null
         }
-        val templates = service.ruleSp.templates.getFilteredTemplates("query", callingPackage)
-        val shouldRecord = service.recordingEnabled
-        if (templates.isEmpty() && !shouldRecord) return null
 
-        // Only a query that will actually be filtered or recorded pays for argument normalization.
-        val query = resolveQueryArgs(param, uri, queryArgs, callingPackage)
+        if (QueryFilter.isVirtualImageEndpoint(table) && QueryFilter.blocksFixedImageTable(templates)) {
+            if (shouldRecord) {
+                try {
+                    val ticket = service.queryRecordTicket(callingPackage, table, filtered = true)
+                    if (ticket != null) {
+                        val uriText = uri.toString()
+                        val clippedUri = RecordPolicy.clip(uriText, RecordPolicy.MAX_PATH_BYTES)
+                        service.insertRecordAsync(
+                            MediaProviderRecord(
+                                id = 0,
+                                timeMillis = ticket.time,
+                                packageName = callingPackage,
+                                match = table,
+                                operation = OP_QUERY,
+                                data = listOf(clippedUri),
+                                mimeType = listOf("image/*"),
+                                intercepted = listOf(true),
+                                sampleKind = RecordPolicy.SAMPLE_DETAILS,
+                                detailsTruncated = clippedUri != uriText,
+                                filterApplied = true,
+                            ),
+                            ticket,
+                        )
+                    }
+                } catch (t: Throwable) {
+                    L.e("QueryHooker", "Failed to record blocked virtual image query", t)
+                }
+            }
+            return ClientQuery(MatrixCursor(projection ?: arrayOf(FileColumns._ID, FileColumns.DATA)))
+        }
+
         val sqlFilter = QueryFilter.build(templates, table)
+        if (sqlFilter == null && !shouldRecord) return null
+
         val filteredQueryArgs = sqlFilter?.let {
             val filteredQueryArgs = Bundle(queryArgs)
+            val rawSelection = filteredQueryArgs.getString(ContentResolver.QUERY_ARG_SQL_SELECTION)
+            if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                !rawSelection.isNullOrEmpty() &&
+                rawSelection.contains("GROUP BY", ignoreCase = true) &&
+                runCatching { callingTargetSdkVersion(param, callingPackage) }
+                    .getOrDefault(Build.VERSION_CODES.CUR_DEVELOPMENT) < Build.VERSION_CODES.Q
+            ) {
+                runCatching {
+                    val databaseUtilsClass = Reflection.findClass(
+                        "com.android.providers.media.util.DatabaseUtils",
+                        service.classLoader,
+                    )
+                    Reflection.callStaticMethod(
+                        databaseUtilsClass,
+                        "recoverAbusiveSelection",
+                        filteredQueryArgs,
+                    )
+                }.onFailure { t ->
+                    dlog("Unable to recover abusive selection before merging query filter: $t")
+                }
+            }
             val mergedSelection = QueryFilter.merge(
                 filteredQueryArgs.getString(ContentResolver.QUERY_ARG_SQL_SELECTION),
                 filteredQueryArgs.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS),
@@ -144,7 +211,7 @@ class QueryHooker(
         if (filteredQueryArgs != null) arguments[2] = filteredQueryArgs
         return QueryState(
             uri = uri,
-            query = query,
+            rawQueryArgs = queryArgs,
             signal = signal,
             callingPackage = callingPackage,
             table = table,
@@ -212,25 +279,28 @@ class QueryHooker(
     }
 
     /**
-     * Surfaces a breaker transition in the usage record. Without this the user would see filtering
-     * silently stop for a package with no explanation.
+     * Surfaces a breaker transition in logs and the usage record.
      */
-    private fun recordCircuitEvent(callingPackage: String, tripped: Boolean) {
+    private fun recordCircuitEvent(callingPackage: String, tripped: Boolean, regulated: Boolean) {
         val breaker = service.queryCircuitBreaker
         val windowCount = breaker.takeTripWindowCount(callingPackage)
         val suppressed = if (tripped) 0L else breaker.takeSuppressed(callingPackage)
-        // Always logged; persisted only when the user keeps a usage record. A tripped package stops
-        // being filtered, so a silent trip would be the worst possible outcome.
-        L.w(
+        L.alwaysWarn(
             "QueryHooker",
             if (tripped) {
+                val action = if (regulated) {
+                    "throttling diagnostics while keeping query filter active"
+                } else {
+                    "bypassing unfiltered query hook"
+                }
                 "Circuit breaker tripped for $callingPackage after $windowCount queries in one minute; " +
-                    "passing its queries through unfiltered for ${breaker.cooldownMillis / 1000}s"
+                    "$action for ${breaker.cooldownMillis / 1000}s"
             } else {
                 "Circuit breaker recovered for $callingPackage; skipped $suppressed queries while tripped"
             },
         )
         if (!service.recordingEnabled) return
+        if (!tripped && suppressed == 0L) return
         service.insertRecordAsync(
             MediaProviderRecord(
                 id = 0,
@@ -247,7 +317,7 @@ class QueryHooker(
                 } else {
                     RecordPolicy.SAMPLE_CIRCUIT_RECOVERED
                 },
-                filterApplied = false,
+                filterApplied = regulated,
             ),
         )
     }
@@ -274,6 +344,7 @@ class QueryHooker(
         ), ticket)
     }
 
+    @SuppressLint("InlinedApi")
     private fun queryAuxiliaryRows(
         param: Chain,
         state: QueryState,
@@ -285,10 +356,11 @@ class QueryHooker(
             dlog("Unable to resolve database for auxiliary query: $t")
             return null
         }
+        val query = resolveQueryArgs(param, state.uri, state.rawQueryArgs, state.callingPackage)
         val requestedLimit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
-            state.query.getString(ContentResolver.QUERY_ARG_SQL_LIMIT) else state.uri.getQueryParameter("limit")
+            query.getString(ContentResolver.QUERY_ARG_SQL_LIMIT) else state.uri.getQueryParameter("limit")
         val limit = RecordPolicy.capSqlLimit(requestedLimit, maxRows) ?: return null
-        val limitedQuery = Bundle(state.query).apply {
+        val limitedQuery = Bundle(query).apply {
             putString(ContentResolver.QUERY_ARG_SQL_LIMIT, limit)
             remove(ContentResolver.QUERY_ARG_LIMIT)
             remove(ContentResolver.QUERY_ARG_OFFSET)
@@ -303,13 +375,15 @@ class QueryHooker(
             honoredArgs,
         ) ?: return null
         val projection = buildList {
-            add(FileColumns._ID); add(FileColumns.DATA); add(FileColumns.MIME_TYPE)
+            add(FileColumns._ID)
+            add(FileColumns.DATA)
+            if (QueryFilter.hasMimeTypeColumn(state.table)) add(FileColumns.MIME_TYPE)
             if (QueryFilter.needsMediaTypeColumn(state.table)) add(FileColumns.MEDIA_TYPE)
         }.toTypedArray()
 
         val cursor = try {
-            when {
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Reflection.callMethod(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Reflection.callMethod(
                     queryBuilder,
                     "query",
                     helper,
@@ -317,35 +391,34 @@ class QueryHooker(
                     Bundle(limitedQuery),
                     state.signal,
                 )
-
-                Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> {
-                    val selection = state.query.getString(ContentResolver.QUERY_ARG_SQL_SELECTION)
-                    val selectionArgs = state.query.getStringArray(
-                        ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
-                    )
-                    val sortOrder = state.query.getString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER)
-                    val groupBy = if (state.table == MediaTables.AUDIO_ARTISTS_ID_ALBUMS) {
-                        "audio.album_id"
-                    } else {
-                        null
-                    }
-                    Reflection.callMethod(
-                        queryBuilder,
-                        "query",
-                        Reflection.callMethod(helper, "getWritableDatabase"),
-                        projection,
-                        selection,
-                        selectionArgs,
-                        groupBy,
-                        null,
-                        sortOrder,
-                        limit,
-                        state.signal,
-                    )
+            } else {
+                val selection = query.getString(ContentResolver.QUERY_ARG_SQL_SELECTION)
+                val selectionArgs = query.getStringArray(
+                    ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
+                )
+                val sortOrder = query.getString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER)
+                val groupBy = if (state.table == MediaTables.AUDIO_ARTISTS_ID_ALBUMS) {
+                    "audio.album_id"
+                } else {
+                    null
                 }
-
-                else -> return null
+                Reflection.callMethod(
+                    queryBuilder,
+                    "query",
+                    Reflection.callMethod(helper, "getWritableDatabase"),
+                    projection,
+                    selection,
+                    selectionArgs,
+                    groupBy,
+                    null,
+                    sortOrder,
+                    limit,
+                    state.signal,
+                )
             } as Cursor
+        } catch (e: OperationCanceledException) {
+            dlog("Auxiliary query cancelled: $e")
+            return null
         } catch (t: Throwable) {
             dlog("Auxiliary query failed: $t")
             return null
@@ -377,6 +450,7 @@ class QueryHooker(
 
     private fun isClientQuery(callingPackage: String, uri: Uri): Boolean =
         callingPackage == BuildConfig.APPLICATION_ID &&
+            service.isAuthorizedCaller() &&
             uri == MediaStore.Images.Media.INTERNAL_CONTENT_URI
 
     private fun handleClientQuery(table: Array<String>?, queryArgs: Bundle): Cursor {
@@ -409,7 +483,7 @@ class QueryHooker(
 
     private data class QueryState(
         val uri: Uri,
-        val query: Bundle,
+        val rawQueryArgs: Bundle,
         val signal: CancellationSignal?,
         val callingPackage: String,
         val table: Int,

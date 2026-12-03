@@ -22,18 +22,39 @@ import java.io.File
 
 class TemplatesJsonFileSpImpl(src: File) : JsonFileSpImpl(src) {
     @Volatile
-    var templates: Templates = parseTemplates(read())
-        private set
+    private var templatesValue: Templates = parseTemplates(read())
+
+    @Volatile
+    private var loadedFromDisk: Boolean = contentCache != null
+
+    val templates: Templates
+        get() {
+            if (!loadedFromDisk) {
+                synchronized(this) {
+                    if (!loadedFromDisk) {
+                        read()
+                        val cached = contentCache
+                        if (cached != null) {
+                            templatesValue = parseTemplates(cached)
+                            loadedFromDisk = true
+                        }
+                    }
+                }
+            }
+            return templatesValue
+        }
 
     override fun validateContent(what: String) {
         Templates(what)
     }
 
+    @Synchronized
     override fun write(what: String) {
         val updatedTemplates = Templates(what)
-        super.write(what)
-        templates.clearCache()
-        templates = updatedTemplates
+        writeVerified(what)
+        templatesValue.clearCache()
+        templatesValue = updatedTemplates
+        loadedFromDisk = true
     }
 
     private fun parseTemplates(content: String?): Templates = try {

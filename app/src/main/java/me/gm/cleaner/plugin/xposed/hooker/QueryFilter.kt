@@ -19,6 +19,7 @@ package me.gm.cleaner.plugin.xposed.hooker
 import android.provider.MediaStore.Files.FileColumns
 import me.gm.cleaner.plugin.model.Template
 import me.gm.cleaner.plugin.xposed.util.FileUtils
+import java.util.Locale
 
 internal data class SqlSelection(
     val clause: String,
@@ -35,11 +36,7 @@ internal object QueryFilter {
         val arguments = mutableListOf<String>()
         var filtersMediaTypes = true
 
-        val permittedTypes = templates.asSequence()
-            .map { it.permittedMediaTypes.orEmpty().toSet() }
-            .filter { it.isNotEmpty() && it != ALL_MEDIA_TYPES }
-            .flatten()
-            .toSortedSet()
+        val permittedTypes = restrictedPermittedTypes(templates)
         if (permittedTypes.isNotEmpty()) {
             when (capabilities.mediaTypeStrategy) {
                 MediaTypeStrategy.COLUMN -> {
@@ -86,7 +83,7 @@ internal object QueryFilter {
         val clause = if (existingClause.isNullOrBlank()) {
             filter.clause
         } else {
-            "($existingClause) AND (${filter.clause})"
+            "($existingClause\n) AND (${filter.clause})"
         }
         return SqlSelection(
             clause,
@@ -95,13 +92,28 @@ internal object QueryFilter {
         )
     }
 
+    fun isVirtualImageEndpoint(table: Int): Boolean = when (table) {
+        MediaTables.IMAGES_MEDIA_ID_THUMBNAIL,
+        MediaTables.VIDEO_MEDIA_ID_THUMBNAIL,
+        MediaTables.AUDIO_ALBUMART_FILE_ID,
+        -> true
+
+        else -> false
+    }
+
+    fun blocksFixedImageTable(templates: List<Template>): Boolean {
+        val permittedTypes = restrictedPermittedTypes(templates)
+        return permittedTypes.isNotEmpty() && MEDIA_TYPE_IMAGE !in permittedTypes
+    }
+
+    fun hasMimeTypeColumn(table: Int): Boolean = capabilitiesFor(table)?.hasMimeTypeColumn == true
+
     fun needsMediaTypeColumn(table: Int): Boolean = capabilitiesFor(table)?.mediaTypeStrategy == MediaTypeStrategy.COLUMN
 
     /** Mirrors the SQL predicate for the diagnostic sample; never infer types from a filename. */
     fun rejectsSample(templates: List<Template>, table: Int, data: String?, mimeType: String?, mediaType: Int?): Boolean {
         val capabilities = capabilitiesFor(table) ?: return false
-        val permitted = templates.map { it.permittedMediaTypes.orEmpty().toSet() }
-            .filter { it.isNotEmpty() && it != ALL_MEDIA_TYPES }.flatten().toSet()
+        val permitted = restrictedPermittedTypes(templates)
         val typeRejected = permitted.isNotEmpty() && when (capabilities.mediaTypeStrategy) {
             MediaTypeStrategy.COLUMN -> mimeType != null && mediaType !in permitted
             MediaTypeStrategy.FIXED -> capabilities.fixedMediaType !in permitted
@@ -109,17 +121,20 @@ internal object QueryFilter {
         }
         val pathRejected = capabilities.hasDataColumn && data != null && templates.any { template ->
             template.filterPath.orEmpty().any { parent ->
-                val normalized = asciiLower(FileUtils.normalizePath(parent))
-                val child = asciiLower(data)
+                val normalized = FileUtils.normalizePath(parent).lowercase(Locale.ROOT)
+                val child = data.lowercase(Locale.ROOT)
                 child == normalized || child.startsWith(if (normalized == "/") "/" else "$normalized/")
             }
         }
         return typeRejected || pathRejected
     }
 
-    private fun asciiLower(value: String): String = buildString(value.length) {
-        value.forEach { append(if (it in 'A'..'Z') it.lowercaseChar() else it) }
-    }
+    private fun restrictedPermittedTypes(templates: List<Template>): Set<Int> =
+        templates.asSequence()
+            .map { it.permittedMediaTypes.orEmpty().toSet() }
+            .filter { it.isNotEmpty() && it != ALL_MEDIA_TYPES }
+            .flatten()
+            .toSortedSet()
 
     private fun placeholders(count: Int): String = List(count) { "?" }.joinToString(", ")
 
@@ -165,28 +180,32 @@ internal object QueryFilter {
             mediaTypeStrategy = MediaTypeStrategy.UNSUPPORTED,
         )
 
-        MediaTables.IMAGES_MEDIA_ID_THUMBNAIL,
         MediaTables.IMAGES_THUMBNAILS,
         MediaTables.IMAGES_THUMBNAILS_ID,
-        MediaTables.VIDEO_MEDIA_ID_THUMBNAIL,
         MediaTables.VIDEO_THUMBNAILS,
         MediaTables.VIDEO_THUMBNAILS_ID,
         MediaTables.AUDIO_ALBUMART,
         MediaTables.AUDIO_ALBUMART_ID,
-        MediaTables.AUDIO_ALBUMART_FILE_ID,
-        -> TableCapabilities.fixed(MEDIA_TYPE_IMAGE)
+        -> TableCapabilities(
+            hasDataColumn = false,
+            hasMimeTypeColumn = false,
+            mediaTypeStrategy = MediaTypeStrategy.FIXED,
+            fixedMediaType = MEDIA_TYPE_IMAGE,
+        )
 
         else -> null
     }
 
     private data class TableCapabilities(
         val hasDataColumn: Boolean,
+        val hasMimeTypeColumn: Boolean = true,
         val mediaTypeStrategy: MediaTypeStrategy,
         val fixedMediaType: Int? = null,
     ) {
         companion object {
             fun fixed(mediaType: Int) = TableCapabilities(
                 hasDataColumn = true,
+                hasMimeTypeColumn = true,
                 mediaTypeStrategy = MediaTypeStrategy.FIXED,
                 fixedMediaType = mediaType,
             )

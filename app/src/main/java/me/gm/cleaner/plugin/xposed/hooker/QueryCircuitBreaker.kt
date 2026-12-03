@@ -26,11 +26,9 @@ import java.util.concurrent.ConcurrentHashMap
  * path. The module cannot fix that app's bug, but it must not amplify it.
  *
  * This breaker counts calls per package inside a sliding one-minute window. Once a package crosses
- * the threshold it is tripped: its queries pass straight through to the unmodified provider for a
- * cooldown, and the entry/exit of that state is reported so the user can see it in the usage record.
- *
- * Privacy tradeoff: filtering rules do not apply while a package is tripped. That is deliberate and
- * bounded — trip and recovery are always recorded, and the threshold is configurable.
+ * the threshold it is tripped for a cooldown: unregulated packages bypass the hook entirely, while
+ * regulated packages throttle diagnostic recording while keeping SQL filtering active. Entry and
+ * exit transitions are always logged and surfaced in the usage record.
  *
  * The breaker is allocation-free on the hot path: [record] returns an `Int` verdict and touches a
  * small per-package ring of bucket counters.
@@ -40,13 +38,14 @@ internal class QueryCircuitBreaker(
     private val bucketCount: Int = DEFAULT_BUCKET_COUNT,
     private val cooldownMs: Long = DEFAULT_COOLDOWN_MS,
     private val maxPackages: Int = MAX_PACKAGES,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     /** Sliding window counters for one package. Mutated under its own monitor. */
     private class Window(val buckets: Int) {
         val counts = IntArray(buckets)
         var index = Long.MIN_VALUE
         var cursor = 0
+        var tripped = false
         var trippedUntil = 0L
         var suppressed = 0L
         var tripWindowCount = 0
@@ -86,7 +85,7 @@ internal class QueryCircuitBreaker(
 
     private val windows = ConcurrentHashMap<String, Window>()
 
-    /** Counts one query. Returns [PASS], [TRIPPED] or [RECOVERED]. */
+    /** Counts one query. Returns [PASS], [TRIPPED], [TRIPPED_NOW] or [RECOVERED]. */
     fun record(packageName: String): Int {
         if (!enabled) return PASS
         val threshold = thresholdPerWindow
@@ -95,15 +94,23 @@ internal class QueryCircuitBreaker(
 
         val now = clock()
         val bucket = floorDiv(now, bucketMs)
+        if (!windows.containsKey(packageName) && windows.size >= maxPackages) {
+            windows.entries.removeIf { (_, existing) ->
+                synchronized(existing) { !existing.tripped || now - existing.trippedUntil >= 0L }
+            }
+            if (windows.size >= maxPackages) {
+                windows.keys.firstOrNull()?.let { windows.remove(it) }
+            }
+        }
         val window = windows.computeIfAbsent(packageName) { Window(bucketCount) }
-        if (windows.size > maxPackages) windows.clear()
 
         synchronized(window) {
-            if (window.trippedUntil != 0L) {
-                if (now < window.trippedUntil) {
+            if (window.tripped) {
+                if (now - window.trippedUntil < 0L) {
                     window.suppressed++
                     return TRIPPED_NOW
                 }
+                window.tripped = false
                 window.trippedUntil = 0L
                 window.counts.fill(0)
                 window.index = Long.MIN_VALUE
@@ -116,6 +123,7 @@ internal class QueryCircuitBreaker(
             val total = window.total()
             if (total < threshold) return PASS
 
+            window.tripped = true
             window.trippedUntil = now + cooldownMillis
             window.counts.fill(0)
             window.index = Long.MIN_VALUE
@@ -147,7 +155,7 @@ internal class QueryCircuitBreaker(
 
     fun isTripped(packageName: String): Boolean {
         val window = windows[packageName] ?: return false
-        return synchronized(window) { window.trippedUntil != 0L && clock() < window.trippedUntil }
+        return synchronized(window) { window.tripped && clock() - window.trippedUntil < 0L }
     }
 
     fun clear() = windows.clear()

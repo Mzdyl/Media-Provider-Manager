@@ -35,7 +35,8 @@ open class JsonFileSpImpl(src: File) : SharedPreferencesWrapper() {
     protected var contentCache: String? = null
 
     init {
-        delegate = parseDelegate(read())
+        delegate = JsonSharedPreferencesImpl()
+        read()
     }
 
     protected open fun validateContent(what: String) {
@@ -59,23 +60,44 @@ open class JsonFileSpImpl(src: File) : SharedPreferencesWrapper() {
     }
 
     @Synchronized
-    fun read(): String? {
+    fun read(): String {
         contentCache?.let { return it }
-        contentCache = try {
-            atomicFile.openRead().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+        return try {
+            val content = atomicFile.openRead().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+            contentCache = content
+            delegate = parseDelegate(content)
+            content
         } catch (_: FileNotFoundException) {
+            contentCache = ""
+            delegate = parseDelegate("")
             ""
         } catch (e: IOException) {
+            // Do not poison contentCache on transient I/O errors such as Direct Boot ENOKEY.
             L.e("Failed to read ${file.path}", e)
             ""
         }
-        return contentCache
     }
 
     @Synchronized
-    open fun write(what: String) {
-        validateContent(what)
+    fun readOrThrow(): String {
+        contentCache?.let { return it }
+        return try {
+            val content = atomicFile.openRead().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+            contentCache = content
+            delegate = parseDelegate(content)
+            content
+        } catch (_: FileNotFoundException) {
+            contentCache = ""
+            delegate = parseDelegate("")
+            ""
+        } catch (e: IOException) {
+            L.e("Failed to read ${file.path}", e)
+            throw IllegalStateException("Unable to read ${file.name}", e)
+        }
+    }
 
+    @Synchronized
+    protected fun writeVerified(what: String) {
         var output = atomicFile.startWrite()
         try {
             output.write(what.toByteArray(StandardCharsets.UTF_8))
@@ -88,5 +110,11 @@ open class JsonFileSpImpl(src: File) : SharedPreferencesWrapper() {
 
         contentCache = what
         delegate = parseDelegate(what)
+    }
+
+    @Synchronized
+    open fun write(what: String) {
+        validateContent(what)
+        writeVerified(what)
     }
 }

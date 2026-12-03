@@ -144,6 +144,16 @@ object L {
             write(Log.WARN, "$TAG/$tag: $message")
         }
     }
+
+    /**
+     * Log a warning message unconditionally, even in release builds where [minLogLevel] is [ERROR].
+     * Reserved for critical operational notices such as circuit-breaker transitions.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun alwaysWarn(tag: String, message: String, throwable: Throwable? = null) {
+        write(Log.WARN, "$TAG/$tag: $message", throwable)
+    }
     
     /**
      * Log an error message.

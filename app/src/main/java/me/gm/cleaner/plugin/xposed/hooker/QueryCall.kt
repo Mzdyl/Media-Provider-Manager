@@ -20,7 +20,7 @@ internal object QueryCall {
         try {
             return Outcome(chain.proceed(arguments))
         } catch (failure: Throwable) {
-            if (!filterApplied || failure is OperationCanceledException || failure is CancellationException) {
+            if (!filterApplied || failure is OperationCanceledException || failure is CancellationException || failure is SecurityException) {
                 throw failure
             }
             val result = try {

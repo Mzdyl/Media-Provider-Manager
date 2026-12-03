@@ -53,6 +53,7 @@ class ManagerService : IManagerService.Stub() {
     val rootSp by lazy { JsonFileSpImpl(File(context.filesDir, "root")) }
     val ruleSp by lazy { TemplatesJsonFileSpImpl(File(context.filesDir, "rule")) }
 
+    @Volatile
     private var appUid: Int = -1
 
     private var recordWriter: RecordWriter? = null
@@ -75,9 +76,16 @@ class ManagerService : IManagerService.Stub() {
         rootSp.getInt(QUERY_RATE_LIMIT_KEY, QueryCircuitBreaker.DEFAULT_THRESHOLD_PER_MINUTE)
     }.getOrDefault(QueryCircuitBreaker.DEFAULT_THRESHOLD_PER_MINUTE).coerceAtLeast(0)
 
+    private fun usageRecordPreference(): Boolean = runCatching {
+        rootSp.getBoolean("usage_record", true)
+    }.getOrDefault(true)
+
+    fun isAuthorizedCaller(callingUid: Int = Binder.getCallingUid()): Boolean =
+        callingUid == Process.SYSTEM_UID || (appUid != -1 && callingUid == appUid)
+
     private fun enforceCallerPermission() {
         val callingUid = Binder.getCallingUid()
-        if (callingUid != appUid && callingUid != Process.SYSTEM_UID) {
+        if (!isAuthorizedCaller(callingUid)) {
             throw SecurityException("Unauthorized caller: uid=$callingUid")
         }
     }
@@ -86,7 +94,9 @@ class ManagerService : IManagerService.Stub() {
         classLoader = providerClassLoader
         resources = context.packageManager.getResourcesForApplication(moduleInfo)
         this.context = context
-        appUid = context.packageManager.getPackageUid(BuildConfig.APPLICATION_ID, 0)
+        appUid = runCatching {
+            context.packageManager.getPackageUid(BuildConfig.APPLICATION_ID, 0)
+        }.getOrDefault(-1)
         database = Room
             .databaseBuilder(
                 context,
@@ -99,7 +109,7 @@ class ManagerService : IManagerService.Stub() {
         dao = database.mediaProviderRecordDao()
 
         recordWriter = RecordWriter(database, context.getDatabasePath(MEDIA_PROVIDER_USAGE_RECORD_DATABASE_NAME),
-            rootSp.getBoolean("usage_record", true), ::dispatchMediaChangeInternal)
+            usageRecordPreference(), ::dispatchMediaChangeInternal)
         queryCircuitBreaker.thresholdPerWindow = queryRateLimitPreference()
     }
 
@@ -121,9 +131,15 @@ class ManagerService : IManagerService.Stub() {
         ) as IInterface
     }
 
-    override fun getModuleVersion() = BuildConfig.VERSION_CODE
+    override fun getModuleVersion(): Int {
+        enforceCallerPermission()
+        return BuildConfig.VERSION_CODE
+    }
 
-    override fun getXposedApiVersion() = BuildConfig.XPOSED_API_VERSION
+    override fun getXposedApiVersion(): Int {
+        enforceCallerPermission()
+        return BuildConfig.XPOSED_API_VERSION
+    }
 
     override fun getInstalledPackages(userId: Int, flags: Int): ParceledListSlice<PackageInfo> {
         enforceCallerPermission()
@@ -153,8 +169,8 @@ class ManagerService : IManagerService.Stub() {
     override fun readSp(who: Int): String? {
         enforceCallerPermission()
         return when (who) {
-            SpIdentifiers.ROOT_PREFERENCES -> rootSp.read()
-            SpIdentifiers.TEMPLATE_PREFERENCES -> ruleSp.read()
+            SpIdentifiers.ROOT_PREFERENCES -> rootSp.readOrThrow()
+            SpIdentifiers.TEMPLATE_PREFERENCES -> ruleSp.readOrThrow()
             else -> null
         }
     }
@@ -164,7 +180,7 @@ class ManagerService : IManagerService.Stub() {
         when (who) {
             SpIdentifiers.ROOT_PREFERENCES -> {
                 rootSp.write(what)
-                recordWriter?.setEnabled(rootSp.getBoolean("usage_record", true))
+                recordWriter?.setEnabled(usageRecordPreference())
                 queryCircuitBreaker.thresholdPerWindow = queryRateLimitPreference()
             }
             SpIdentifiers.TEMPLATE_PREFERENCES -> ruleSp.write(what)

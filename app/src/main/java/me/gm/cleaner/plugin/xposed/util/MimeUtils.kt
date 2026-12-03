@@ -16,6 +16,7 @@
 
 package me.gm.cleaner.plugin.xposed.util
 
+import android.annotation.SuppressLint
 import android.content.ClipDescription
 import android.mtp.MtpConstants
 import android.webkit.MimeTypeMap
@@ -43,6 +44,7 @@ object MimeUtils {
      * Resolve the MIME type of the given file, returning
      * `application/octet-stream` if the type cannot be determined.
      */
+    @SuppressLint("InlinedApi")
     fun resolveMimeType(file: File): String {
         val extension = extractFileExtension(file.path) ?: return ClipDescription.MIMETYPE_UNKNOWN
         val mimeType = MimeTypeMap.getSingleton()

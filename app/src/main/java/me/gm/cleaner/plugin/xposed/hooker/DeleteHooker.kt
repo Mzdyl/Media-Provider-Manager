@@ -16,7 +16,6 @@
 
 package me.gm.cleaner.plugin.xposed.hooker
 
-import android.app.RecoverableSecurityException
 import android.content.ContentResolver.QUERY_ARG_SQL_SELECTION
 import android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS
 import android.database.Cursor
@@ -26,14 +25,12 @@ import android.os.Bundle
 import android.provider.MediaStore.Files.FileColumns
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedInterface.Hooker
-import me.gm.cleaner.plugin.xposed.util.Reflection
-import me.gm.cleaner.plugin.recording.RecordPolicy
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_DELETE
 import me.gm.cleaner.plugin.dao.MediaProviderRecord
+import me.gm.cleaner.plugin.recording.RecordPolicy
 import me.gm.cleaner.plugin.util.L
 import me.gm.cleaner.plugin.xposed.ManagerService
-import me.gm.cleaner.plugin.xposed.util.MimeUtils
-import java.io.File
+import me.gm.cleaner.plugin.xposed.util.Reflection
 
 class DeleteHooker(private val service: ManagerService) : Hooker, MediaProviderHooker {
     override fun intercept(chain: Chain): Any? {
@@ -49,32 +46,28 @@ class DeleteHooker(private val service: ManagerService) : Hooker, MediaProviderH
         if (!service.recordingEnabled || param.isFuseThread || param.isSystemCallingPackage) {
             return
         }
-        /** ARGUMENTS */
-        val uri = param.args[0] as Uri
-        val extras = param.args[1] as? Bundle ?: Bundle.EMPTY
-        dlog("deleteInternal called: uri=$uri, callingPackage=${param.callingPackage}")
-        val userWhere: String? = try {
-            when {
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> extras?.getString(
-                    QUERY_ARG_SQL_SELECTION
-                )
+        val callingPackage = param.callingPackage
+        if (callingPackage.isEmpty()) return
 
-                Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> param.args[1] as? String
-                else -> throw UnsupportedOperationException()
+        /** ARGUMENTS */
+        val uri = param.args[0] as? Uri ?: return
+        val extras = param.args[1] as? Bundle ?: Bundle.EMPTY
+        dlog("deleteInternal called: uri=$uri, callingPackage=$callingPackage")
+        val userWhere: String? = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                extras.getString(QUERY_ARG_SQL_SELECTION)
+            } else {
+                param.args[1] as? String
             }
         } catch (t: Throwable) {
             dlog("Error getting userWhere: $t")
             null
         }
         val userWhereArgs: Array<String>? = try {
-            when {
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> extras?.getStringArray(
-                    QUERY_ARG_SQL_SELECTION_ARGS
-                )
-
-                Build.VERSION.SDK_INT == Build.VERSION_CODES.Q ->
-                    (param.args[2] as? Array<*>)?.mapNotNull { it as? String }?.toTypedArray()
-                else -> throw UnsupportedOperationException()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                extras.getStringArray(QUERY_ARG_SQL_SELECTION_ARGS)
+            } else {
+                (param.args[2] as? Array<*>)?.mapNotNull { it as? String }?.toTypedArray()
             }
         } catch (t: Throwable) {
             dlog("Error getting userWhereArgs: $t")
@@ -91,20 +84,22 @@ class DeleteHooker(private val service: ManagerService) : Hooker, MediaProviderH
         dlog("Matched table: $match")
         val data = mutableListOf<String>()
         val mimeType = mutableListOf<String>()
+        var hasMore = false
+        var anyClipped = false
         when (match) {
             MediaTables.AUDIO_MEDIA_ID, MediaTables.VIDEO_MEDIA_ID, MediaTables.IMAGES_MEDIA_ID -> {
                 try {
-                    when {
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Reflection.callMethod(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Reflection.callMethod(
                             param.provider, "enforceCallingPermission", uri, extras, true
                         )
-
-                        Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> Reflection.callMethod(
+                    } else {
+                        Reflection.callMethod(
                             param.provider, "enforceCallingPermission", uri, true
                         )
                     }
-                } catch (_: RecoverableSecurityException) {
-                    // Let the original operation perform its permission escalation.
+                } catch (_: SecurityException) {
+                    // Let the original operation perform its permission check or escalation.
                     return
                 }
 
@@ -125,26 +120,33 @@ class DeleteHooker(private val service: ManagerService) : Hooker, MediaProviderH
                     FileColumns.MIME_TYPE,
                 )
 
-                val c = when {
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Reflection.callMethod(
+                val c = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Reflection.callMethod(
                         qb, "query", helper, projection, userWhere, userWhereArgs,
                         null, null, null, (RecordPolicy.MAX_DETAILS + 1).toString(), null
                     )
-
-                    Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> Reflection.callMethod(
+                } else {
+                    Reflection.callMethod(
                         qb, "query", Reflection.callMethod(helper, "getWritableDatabase"),
                         projection, userWhere, userWhereArgs, null, null, null, (RecordPolicy.MAX_DETAILS + 1).toString(), null
                     )
-
-                    else -> throw UnsupportedOperationException()
                 } as Cursor
-                try {
-                    while (data.size <= RecordPolicy.MAX_DETAILS && c.moveToNext()) {
-                        data += RecordPolicy.clip(c.getString(1).orEmpty(), RecordPolicy.MAX_PATH_BYTES)
-                        mimeType += RecordPolicy.clip(c.getString(4).orEmpty(), RecordPolicy.MAX_MIME_BYTES)
+                c.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        if (data.size >= RecordPolicy.MAX_DETAILS) {
+                            hasMore = true
+                            break
+                        }
+                        val rawData = if (cursor.isNull(1)) "" else cursor.getString(1).orEmpty()
+                        val rawMime = if (cursor.isNull(4)) "" else cursor.getString(4).orEmpty()
+                        val clippedData = RecordPolicy.clip(rawData, RecordPolicy.MAX_PATH_BYTES)
+                        val clippedMime = RecordPolicy.clip(rawMime, RecordPolicy.MAX_MIME_BYTES)
+                        if (clippedData != rawData || clippedMime != rawMime) {
+                            anyClipped = true
+                        }
+                        data += clippedData
+                        mimeType += clippedMime
                     }
-                } finally {
-                    c.close()
                 }
             }
 
@@ -160,23 +162,18 @@ class DeleteHooker(private val service: ManagerService) : Hooker, MediaProviderH
                 MediaProviderRecord(
                     0,
                     System.currentTimeMillis(),
-                    param.callingPackage,
+                    callingPackage,
                     match,
                     OP_DELETE,
                     data,
                     mimeType,
                     MutableList(data.size) { false },
                     sampleKind = if (data.isEmpty()) RecordPolicy.SAMPLE_NONE else RecordPolicy.SAMPLE_DETAILS,
-                    // Delete metadata is a bounded pre-operation sample, not a complete result set.
-                    detailsTruncated = true,
+                    detailsTruncated = hasMore || anyClipped,
                 )
             )
         }
     }
 
-    private val TYPE_DELETE: Int = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> 3
-        Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> 2
-        else -> throw UnsupportedOperationException()
-    }
+    private val TYPE_DELETE: Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) 3 else 2
 }

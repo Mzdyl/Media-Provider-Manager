@@ -98,6 +98,16 @@ class QueryCallTest {
     }
 
     @Test
+    fun securityExceptionIsNeverRetriedEvenWhenFilterApplied() {
+        val failure = SecurityException("permission denied")
+        val chain = Call { throw failure }
+        assertSame(failure, assertThrows(SecurityException::class.java) {
+            QueryCall.execute(framework { _, _ -> error("Unexpected retry") }, chain, arrayOf(Any()), true)
+        })
+        assertEquals(1, chain.calls)
+    }
+
+    @Test
     fun failedOriginalRetryPropagatesItsActualException() {
         val failure = SecurityException("original permission check")
         val chain = Call { throw IllegalArgumentException("rejected filter") }
