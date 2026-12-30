@@ -10,7 +10,7 @@ ext {
 spotless {
     // Only format and check Kotlin files modified or added after adopting Spotless,
     // avoiding mass-reformatting unrelated legacy files.
-    ratchetFrom 'e1175887e73bf07727b43768b196e8da5219cccd'
+    ratchetFrom '2ec76de2532038ae6b9a5f7c982780810eb99392'
     kotlin {
         target '**/*.kt'
         targetExclude '**/build/**/*.kt'
