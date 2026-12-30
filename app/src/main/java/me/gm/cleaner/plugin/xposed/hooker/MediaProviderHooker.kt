@@ -21,13 +21,18 @@ import android.os.Bundle
 import io.github.libxposed.api.XposedInterface.Chain
 import me.gm.cleaner.plugin.xposed.util.Reflection
 import me.gm.cleaner.plugin.util.L
+import java.lang.reflect.Field
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 
 interface MediaProviderHooker {
     companion object {
+        private const val CACHE_LIMIT = 256
         private val queryBuilderMethods = ConcurrentHashMap<Class<*>, List<Method>>()
+        private val callingIdentityFields = ConcurrentHashMap<Class<*>, Field>()
+        private val packageNameMethods = ConcurrentHashMap<Class<*>, Method>()
 
         /**
          * `FuseDaemon.native_is_fuse_thread()` answers for the calling thread, so one probe per
@@ -35,6 +40,58 @@ interface MediaProviderHooker {
          * Without this cache every media query paid a class lookup plus a reflective static call.
          */
         private val fuseThreadState = ThreadLocal<Boolean>()
+
+        private fun resolveCallingIdentityField(providerClass: Class<*>): Field {
+            callingIdentityFields[providerClass]?.let { return it }
+            var current: Class<*>? = providerClass
+            while (current != null) {
+                try {
+                    val field = current.getDeclaredField("mCallingIdentity")
+                    field.isAccessible = true
+                    if (callingIdentityFields.size >= CACHE_LIMIT) callingIdentityFields.clear()
+                    callingIdentityFields[providerClass] = field
+                    return field
+                } catch (_: NoSuchFieldException) {
+                    current = current.superclass
+                }
+            }
+            throw NoSuchFieldException("${providerClass.name}.mCallingIdentity")
+        }
+
+        private fun resolvePackageNameMethod(identityClass: Class<*>): Method {
+            packageNameMethods[identityClass]?.let { return it }
+            var current: Class<*>? = identityClass
+            while (current != null) {
+                try {
+                    val method = current.getDeclaredMethod("getPackageName")
+                    method.isAccessible = true
+                    if (packageNameMethods.size >= CACHE_LIMIT) packageNameMethods.clear()
+                    packageNameMethods[identityClass] = method
+                    return method
+                } catch (_: NoSuchMethodException) {
+                    current = current.superclass
+                }
+            }
+            val method = try {
+                identityClass.getMethod("getPackageName")
+            } catch (_: NoSuchMethodException) {
+                throw NoSuchMethodException("${identityClass.name}.getPackageName()")
+            }
+            method.isAccessible = true
+            if (packageNameMethods.size >= CACHE_LIMIT) packageNameMethods.clear()
+            packageNameMethods[identityClass] = method
+            return method
+        }
+
+        internal fun clearCachesForTest() {
+            callingIdentityFields.clear()
+            packageNameMethods.clear()
+            fuseThreadState.remove()
+        }
+
+        internal fun callingIdentityCacheSizeForTest(): Int = callingIdentityFields.size
+
+        internal fun packageNameCacheSizeForTest(): Int = packageNameMethods.size
     }
 
     fun dlog(message: String) = L.dlog(message)
@@ -170,18 +227,32 @@ interface MediaProviderHooker {
             return pkg in MediaTables.SYSTEM_CALLING_PACKAGES
         }
 
+    /**
+     * Resolves the calling package once for a hooked MediaProvider IPC call.
+     * Returns `null` when the caller cannot be resolved (empty) or belongs to
+     * [MediaTables.SYSTEM_CALLING_PACKAGES], allowing hookers to exit in a single pass.
+     */
+    fun Chain.resolveNonSystemCallingPackage(): String? {
+        val pkg = callingPackage
+        if (pkg.isEmpty() || pkg in MediaTables.SYSTEM_CALLING_PACKAGES) return null
+        return pkg
+    }
+
     val Chain.callingPackage: String
         get() {
             ensureMediaProvider()
             return try {
                 val threadLocal =
-                    Reflection.getObjectField(provider, "mCallingIdentity") as ThreadLocal<*>
+                    resolveCallingIdentityField(provider.javaClass).get(provider) as ThreadLocal<*>
                 val identity = threadLocal.get()
                 if (identity == null) {
                     L.e("QueryHooker", "mCallingIdentity ThreadLocal.get() returned null")
                     ""
                 } else {
-                    val pkg = Reflection.callMethod(identity, "getPackageName") as String
+                    val pkg = ZeroArgInvoker.invoke(
+                        resolvePackageNameMethod(identity.javaClass),
+                        identity,
+                    ) as String
                     // Interpolating here would build a string on every hooked query even in a
                     // release build where dlog drops the message.
                     if (L.isDebug) dlog("callingPackage resolved: $pkg")
@@ -194,7 +265,8 @@ interface MediaProviderHooker {
                 L.e("QueryHooker", "mCallingIdentity class not found", e)
                 ""
             } catch (e: Throwable) {
-                L.e("QueryHooker", "Unexpected error resolving callingPackage", e)
+                val cause = if (e is InvocationTargetException) e.targetException ?: e else e
+                L.e("QueryHooker", "Unexpected error resolving callingPackage", cause)
                 ""
             }
         }
@@ -209,4 +281,8 @@ interface MediaProviderHooker {
         ensureMediaProvider()
         return Reflection.callMethod(provider, "matchUri", uri, allowHidden) as Int
     }
+}
+
+internal inline fun MediaProviderHooker.dlog(message: () -> String) {
+    if (L.isDebug) dlog(message())
 }
