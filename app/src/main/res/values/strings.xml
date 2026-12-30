@@ -51,9 +51,6 @@
     <string name="menu_clear">Clear all records</string>
     <string name="refresh">Refresh</string>
     <string name="info_item">%1$s: %2$s</string>
-    <string name="sort_media_key" translatable="false">sort_media</string>
-    <string name="span_count_key" translatable="false">span_count</string>
-    <string name="playback_speed_key" translatable="false">playback_speed</string>
 
     <!-- Settings -->
     <string name="global_header">GLOBAL</string>
@@ -116,7 +113,6 @@
     <string name="no_apps_found">No apps found</string>
     <string name="no_usage_records_found">No usage records found</string>
     <string name="no_templates">No templates yet</string>
-    <string name="all_apps">All apps</string>
     <string name="apps_selected_count">%d app(s) selected</string>
     <string name="template_save_validation">Please provide a name and select at least one operation</string>
     <string name="template_name_exists">Template name already exists</string>

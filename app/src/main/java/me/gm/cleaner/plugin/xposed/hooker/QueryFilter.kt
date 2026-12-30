@@ -18,6 +18,7 @@ package me.gm.cleaner.plugin.xposed.hooker
 
 import android.provider.MediaStore.Files.FileColumns
 import me.gm.cleaner.plugin.model.Template
+import me.gm.cleaner.plugin.model.Templates
 import me.gm.cleaner.plugin.xposed.util.FileUtils
 import java.util.Locale
 
@@ -36,7 +37,7 @@ internal object QueryFilter {
         val arguments = mutableListOf<String>()
         var filtersMediaTypes = true
 
-        val permittedTypes = restrictedPermittedTypes(templates)
+        val permittedTypes = Templates.restrictedPermittedMediaTypes(templates)
         if (permittedTypes.isNotEmpty()) {
             when (capabilities.mediaTypeStrategy) {
                 MediaTypeStrategy.COLUMN -> {
@@ -102,7 +103,7 @@ internal object QueryFilter {
     }
 
     fun blocksFixedImageTable(templates: List<Template>): Boolean {
-        val permittedTypes = restrictedPermittedTypes(templates)
+        val permittedTypes = Templates.restrictedPermittedMediaTypes(templates)
         return permittedTypes.isNotEmpty() && MEDIA_TYPE_IMAGE !in permittedTypes
     }
 
@@ -113,7 +114,7 @@ internal object QueryFilter {
     /** Mirrors the SQL predicate for the diagnostic sample; never infer types from a filename. */
     fun rejectsSample(templates: List<Template>, table: Int, data: String?, mimeType: String?, mediaType: Int?): Boolean {
         val capabilities = capabilitiesFor(table) ?: return false
-        val permitted = restrictedPermittedTypes(templates)
+        val permitted = Templates.restrictedPermittedMediaTypes(templates)
         val typeRejected = permitted.isNotEmpty() && when (capabilities.mediaTypeStrategy) {
             MediaTypeStrategy.COLUMN -> mimeType != null && mediaType !in permitted
             MediaTypeStrategy.FIXED -> capabilities.fixedMediaType !in permitted
@@ -128,13 +129,6 @@ internal object QueryFilter {
         }
         return typeRejected || pathRejected
     }
-
-    private fun restrictedPermittedTypes(templates: List<Template>): Set<Int> =
-        templates.asSequence()
-            .map { it.permittedMediaTypes.orEmpty().toSet() }
-            .filter { it.isNotEmpty() && it != ALL_MEDIA_TYPES }
-            .flatten()
-            .toSortedSet()
 
     private fun placeholders(count: Int): String = List(count) { "?" }.joinToString(", ")
 
@@ -218,7 +212,6 @@ internal object QueryFilter {
         UNSUPPORTED,
     }
 
-    private val ALL_MEDIA_TYPES = (0..6).toSortedSet()
     private const val MEDIA_TYPE_IMAGE = 1
     private const val MEDIA_TYPE_AUDIO = 2
     private const val MEDIA_TYPE_VIDEO = 3
