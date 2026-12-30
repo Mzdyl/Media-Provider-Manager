@@ -26,4 +26,6 @@ interface IManagerService {
     void registerMediaChangeObserver(in IMediaChangeObserver observer) = 32;
 
     void unregisterMediaChangeObserver(in IMediaChangeObserver observer) = 33;
+
+    int[] packageUsageTimesBatch(in int[] operations, in List<String> packageNames) = 34;
 }

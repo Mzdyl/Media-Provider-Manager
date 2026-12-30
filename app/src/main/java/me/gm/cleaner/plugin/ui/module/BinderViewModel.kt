@@ -31,7 +31,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -350,6 +354,26 @@ class BinderViewModel @Inject constructor(
             packageUsageTimes(operation, packageNames)
         } ?: 0
 
+    suspend fun packageUsageTimesBatch(
+        operations: IntArray,
+        packageNames: List<String>,
+    ): IntArray {
+        if (operations.isEmpty()) return IntArray(0)
+        if (service == null) return IntArray(operations.size)
+        return fetchPackageUsageTimesBatch(
+            operations = operations,
+            packageNames = packageNames,
+            batchCall = {
+                serviceCall("packageUsageTimesBatch") {
+                    packageUsageTimesBatch(operations, packageNames)
+                }
+            },
+            singleCall = { operation, pkgs ->
+                packageUsageTimes(operation, pkgs)
+            },
+        )
+    }
+
     fun registerMediaChangeObserver(observer: IMediaChangeObserver) {
         serviceCall("registerMediaChangeObserver") {
             registerMediaChangeObserver(observer)
@@ -370,5 +394,26 @@ class BinderViewModel @Inject constructor(
     companion object {
         const val AID_USER_OFFSET = 100000
         const val BINDER_EXTRA_KEY = "me.gm.cleaner.plugin.cursor.extra.BINDER"
+    }
+}
+
+internal suspend fun fetchPackageUsageTimesBatch(
+    operations: IntArray,
+    packageNames: List<String>,
+    batchCall: () -> IntArray?,
+    singleCall: (Int, List<String>) -> Int,
+    fallbackDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): IntArray {
+    if (operations.isEmpty()) return IntArray(0)
+    val batched = batchCall()
+    if (batched != null && batched.size == operations.size) {
+        return batched
+    }
+    return coroutineScope {
+        operations.map { operation ->
+            async(fallbackDispatcher) {
+                singleCall(operation, packageNames)
+            }
+        }.awaitAll().toIntArray()
     }
 }

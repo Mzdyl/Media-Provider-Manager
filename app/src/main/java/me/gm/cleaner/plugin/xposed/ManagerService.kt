@@ -35,6 +35,7 @@ import me.gm.cleaner.plugin.xposed.hooker.QueryCircuitBreaker
 import me.gm.cleaner.plugin.dao.MediaProviderRecord
 import me.gm.cleaner.plugin.dao.MediaProviderRecordDao
 import me.gm.cleaner.plugin.dao.MediaProviderRecordDatabase
+import me.gm.cleaner.plugin.dao.OperationUsageCount
 import me.gm.cleaner.plugin.model.ParceledListSlice
 import me.gm.cleaner.plugin.model.SpIdentifiers
 import java.io.File
@@ -209,6 +210,19 @@ class ManagerService : IManagerService.Stub() {
         return dao.packageUsageTimes(operation, packageNames.toTypedArray(), System.currentTimeMillis() - RecordPolicy.RETENTION_MS)
     }
 
+    @Suppress("WrongConstant") // Values are validated by the client-query protocol before this call.
+    override fun packageUsageTimesBatch(operations: IntArray, packageNames: List<String>): IntArray {
+        enforceCallerPermission()
+        if (operations.isEmpty()) return IntArray(0)
+        if (packageNames.isEmpty() || recordWriter?.ready != true) return IntArray(operations.size)
+        val rows = dao.packageUsageTimesBatch(
+            operations,
+            packageNames.toTypedArray(),
+            System.currentTimeMillis() - RecordPolicy.RETENTION_MS,
+        )
+        return mapOperationUsageCounts(operations, rows)
+    }
+
     override fun registerMediaChangeObserver(observer: IMediaChangeObserver) {
         enforceCallerPermission()
         observers.register(observer)
@@ -245,4 +259,16 @@ class ManagerService : IManagerService.Stub() {
          */
         const val QUERY_RATE_LIMIT_KEY = "query_rate_limit_per_minute"
     }
+}
+
+internal fun mapOperationUsageCounts(
+    operations: IntArray,
+    rows: List<OperationUsageCount>,
+): IntArray {
+    if (operations.isEmpty()) return IntArray(0)
+    val countsByOperation = HashMap<Int, Int>(rows.size)
+    for (row in rows) {
+        countsByOperation[row.operation] = row.count
+    }
+    return IntArray(operations.size) { index -> countsByOperation[operations[index]] ?: 0 }
 }
