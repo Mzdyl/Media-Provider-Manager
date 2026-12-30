@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -25,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -105,6 +108,7 @@ fun SettingsScreen(
                             title = stringResource(R.string.reject_nonstandard_dir_title),
                             summary = stringResource(R.string.reject_nonstandard_dir_summary),
                             icon = Icons.Default.Settings,
+                            badge = stringResource(R.string.always_on),
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsSwitchItem(
@@ -263,6 +267,7 @@ private fun SettingsInfoItem(
     title: String,
     summary: String,
     icon: ImageVector,
+    badge: String,
 ) {
     Row(
         modifier = Modifier
@@ -288,6 +293,18 @@ private fun SettingsInfoItem(
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
+        Surface(
+            modifier = Modifier.padding(start = 12.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            shape = MaterialTheme.shapes.small,
+        ) {
+            Text(
+                text = badge,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
     }
 }
 
@@ -305,6 +322,7 @@ private fun SettingsValueItem(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Spacer(modifier = Modifier.width(36.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, style = MaterialTheme.typography.bodyLarge)
             Text(
@@ -318,6 +336,7 @@ private fun SettingsValueItem(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 12.dp),
         )
     }
 }

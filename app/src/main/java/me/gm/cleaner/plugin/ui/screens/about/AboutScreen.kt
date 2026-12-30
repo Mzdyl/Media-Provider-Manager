@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -124,6 +126,8 @@ fun AboutScreen(
                 }
             }
             readmeContent != null -> {
+                val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
+                val linkTextColor = MaterialTheme.colorScheme.primary.toArgb()
                 AndroidView(
                     modifier = Modifier.fillMaxSize().padding(paddingValues),
                     factory = { ctx ->
@@ -144,6 +148,8 @@ fun AboutScreen(
                     },
                     update = { scrollView ->
                         val textView = scrollView.getChildAt(0) as TextView
+                        textView.setTextColor(textColor)
+                        textView.setLinkTextColor(linkTextColor)
                         markwon.setMarkdown(textView, readmeContent!!)
                     },
                 )

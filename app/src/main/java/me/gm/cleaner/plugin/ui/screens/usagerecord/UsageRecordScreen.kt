@@ -62,7 +62,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
@@ -90,6 +89,7 @@ import me.gm.cleaner.plugin.ui.components.TopLevelTopBar
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
 import me.gm.cleaner.plugin.ui.module.usagerecord.UsageRecordState
 import me.gm.cleaner.plugin.ui.module.usagerecord.UsageRecordViewModel
+import me.gm.cleaner.plugin.ui.theme.LocalSemanticColors
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -487,10 +487,11 @@ private fun UsageRecordItem(
             DateUtils.FORMAT_ABBREV_ALL or DateUtils.FORMAT_SHOW_TIME,
     )
     val isIntercepted = record.intercepted.any { it }
+    val semanticColors = LocalSemanticColors.current
     val operationColor = when (record.operation) {
         OP_QUERY -> MaterialTheme.colorScheme.primary
-        OP_INSERT -> Color(0xFF2E7D32)
-        OP_DELETE -> Color(0xFFD32F2F)
+        OP_INSERT -> semanticColors.insertOperation
+        OP_DELETE -> semanticColors.deleteOperation
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val operationText = if (isIntercepted && record.operation == OP_INSERT) {

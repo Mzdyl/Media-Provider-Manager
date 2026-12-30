@@ -49,6 +49,7 @@
     <string name="global_header">全域性</string>
     <string name="reject_nonstandard_dir_title">禁止建立不規範資料夾</string>
     <string name="reject_nonstandard_dir_summary">在 AOSP 中系統應用不會建立非標準資料夾，但是一些裝置生產商修改了這一行為。</string>
+    <string name="always_on">始終開啟</string>
     <string name="usage_record_summary">最多保留 7 天、5000 組。查詢在一分鐘內歸併計數，僅保留一次明細採樣（最多 8 KiB）。關閉會捨棄待儲存記錄，過濾和背景清理仍繼續。</string>
     <string name="query_rate_limit_title">查詢頻率熔斷</string>
     <string name="query_rate_limit_summary">對查詢媒體的頻率遠高於正常的應用程式略過過濾與記錄，冷卻後自動恢復。避免單一異常應用程式透過本模組拖垮裝置。</string>

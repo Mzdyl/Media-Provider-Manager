@@ -26,6 +26,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -33,7 +36,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val LightColorScheme = lightColorScheme(
+@Immutable
+data class SemanticColors(
+    val insertOperation: Color,
+    val deleteOperation: Color,
+)
+
+internal val LightSemanticColors = SemanticColors(
+    insertOperation = Color(0xFF1B6B31),
+    deleteOperation = Color(0xFFBA1A1A),
+)
+
+internal val DarkSemanticColors = SemanticColors(
+    insertOperation = Color(0xFF81D896),
+    deleteOperation = Color(0xFFFFB4AB),
+)
+
+val LocalSemanticColors = staticCompositionLocalOf { LightSemanticColors }
+
+internal val LightColorScheme = lightColorScheme(
     primary = Color(0xFF1E4FD6),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFDCE3FF),
@@ -56,10 +77,18 @@ private val LightColorScheme = lightColorScheme(
     onSurface = Color(0xFF171B23),
     surfaceVariant = Color(0xFFE0E2EC),
     onSurfaceVariant = Color(0xFF434753),
+    surfaceDim = Color(0xFFD8DAE2),
+    surfaceBright = Color(0xFFF7F8FC),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF1F3F9),
+    surfaceContainer = Color(0xFFEBEEF5),
+    surfaceContainerHigh = Color(0xFFE6E8F0),
+    surfaceContainerHighest = Color(0xFFE0E2EC),
     outline = Color(0xFF737784),
+    outlineVariant = Color(0xFFC3C6D1),
 )
 
-private val DarkColorScheme = darkColorScheme(
+internal val DarkColorScheme = darkColorScheme(
     primary = Color(0xFFB7C4FF),
     onPrimary = Color(0xFF002A78),
     primaryContainer = Color(0xFF003EAB),
@@ -82,7 +111,15 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = Color(0xFFE1E2E8),
     surfaceVariant = Color(0xFF434753),
     onSurfaceVariant = Color(0xFFC3C6D1),
+    surfaceDim = Color(0xFF10131A),
+    surfaceBright = Color(0xFF363942),
+    surfaceContainerLowest = Color(0xFF0B0E14),
+    surfaceContainerLow = Color(0xFF181C24),
+    surfaceContainer = Color(0xFF1C2029),
+    surfaceContainerHigh = Color(0xFF262A34),
+    surfaceContainerHighest = Color(0xFF313540),
     outline = Color(0xFF8D909C),
+    outlineVariant = Color(0xFF434753),
 )
 
 private val AppShapes = Shapes(
@@ -136,11 +173,14 @@ fun MediaProviderManagerTheme(
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
+    val semanticColors = if (darkTheme) DarkSemanticColors else LightSemanticColors
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = AppTypography,
-        shapes = AppShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalSemanticColors provides semanticColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = AppTypography,
+            shapes = AppShapes,
+            content = content
+        )
+    }
 }

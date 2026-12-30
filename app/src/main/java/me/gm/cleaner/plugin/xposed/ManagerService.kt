@@ -21,6 +21,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.os.*
 import androidx.core.content.ContextCompat
@@ -112,7 +113,15 @@ class ManagerService : IManagerService.Stub() {
         resources = context.packageManager.getResourcesForApplication(moduleInfo)
         this.context = context
         appUid = runCatching {
-            context.packageManager.getPackageUid(BuildConfig.APPLICATION_ID, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageUid(
+                    BuildConfig.APPLICATION_ID,
+                    PackageManager.PackageInfoFlags.of(0),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageUid(BuildConfig.APPLICATION_ID, 0)
+            }
         }.getOrDefault(-1)
         database = Room
             .databaseBuilder(

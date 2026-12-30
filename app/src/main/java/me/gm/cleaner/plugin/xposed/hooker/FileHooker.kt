@@ -16,7 +16,6 @@
 
 package me.gm.cleaner.plugin.xposed.hooker
 
-import android.os.Environment
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedInterface.Hooker
 import me.gm.cleaner.plugin.util.L
@@ -25,7 +24,7 @@ import java.io.File
 
 class FileHooker : Hooker {
     private val standardParents: List<File> =
-        FileUtils.standardDirs.map { type -> Environment.getExternalStoragePublicDirectory(type) } +
+        FileUtils.standardDirs.map { type -> File(FileUtils.externalStorageDirPath, type) } +
                 FileUtils.androidDir
 
     override fun intercept(chain: Chain): Any? {
