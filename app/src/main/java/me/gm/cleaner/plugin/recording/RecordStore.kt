@@ -2,12 +2,20 @@ package me.gm.cleaner.plugin.recording
 
 import androidx.sqlite.db.SupportSQLiteDatabase
 import me.gm.cleaner.plugin.dao.ListConverter
+import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_QUERY
 import me.gm.cleaner.plugin.dao.MediaProviderRecord
 import java.io.File
 
 /** Called only by the single record writer, never by a MediaProvider hook or its main thread. */
 class RecordStore(private val db: SupportSQLiteDatabase, private val file: File) {
     data class Status(val state: String, val rows: Long, val bytes: Long, val walBytes: Long, val legacy: Boolean)
+    private data class AggregateMeta(
+        val id: Long,
+        val timeMillis: Long,
+        val lastTimeMillis: Long,
+        val eventCount: Int,
+        val sampleKind: Int,
+    )
     private val wal = File(file.path + "-wal")
     private val pageSize = RecordSchema.longValue(db, "PRAGMA page_size")
     private val reservePages = 128L
@@ -71,16 +79,64 @@ class RecordStore(private val db: SupportSQLiteDatabase, private val file: File)
     private fun put(record: MediaProviderRecord) {
         val key = record.aggregateKey
         if (key != null) {
-            val existing = db.query("SELECT * FROM UsageRecord WHERE aggregate_key=? AND id>(SELECT clear_before_id FROM RecordMaintenance WHERE id=1)", arrayOf<Any?>(key)).use {
-                me.gm.cleaner.plugin.dao.MediaProviderRecord.convert(it).firstOrNull()
+            val existing = db.query(
+                "SELECT id,time_millis,last_time_millis,event_count,sample_kind FROM UsageRecord WHERE aggregate_key=? AND id>(SELECT clear_before_id FROM RecordMaintenance WHERE id=1)",
+                arrayOf<Any?>(key),
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    AggregateMeta(
+                        id = cursor.getLong(0),
+                        timeMillis = cursor.getLong(1),
+                        lastTimeMillis = cursor.getLong(2),
+                        eventCount = cursor.getInt(3),
+                        sampleKind = cursor.getInt(4),
+                    )
+                } else null
             }
             if (existing != null) {
-                val merged = RecordPolicy.merge(existing.copy(aggregateKey = key), record)
-                db.execSQL("""UPDATE UsageRecord SET time_millis=?,last_time_millis=?,event_count=?,data=?,mime_type=?,intercepted=?,
-                    sample_kind=?,sample_time_millis=?,details_truncated=? WHERE id=?""", arrayOf<Any?>(
-                    merged.timeMillis, merged.lastTimeMillis, merged.eventCount, ListConverter.listToString(merged.data),
-                    ListConverter.listToString(merged.mimeType), ListConverter.booleanListToString(merged.intercepted),
-                    merged.sampleKind, merged.sampleTimeMillis, if (merged.detailsTruncated) 1 else 0, existing.id))
+                require(record.operation == OP_QUERY)
+                val mergedTimeMillis = minOf(existing.timeMillis, record.timeMillis)
+                val mergedLastTimeMillis = maxOf(existing.lastTimeMillis, record.lastTimeMillis)
+                val mergedEventCount = (existing.eventCount.toLong() + record.eventCount.toLong())
+                    .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                val timeChanged = mergedTimeMillis < existing.timeMillis
+                val replaceSample = existing.sampleKind == RecordPolicy.SAMPLE_NONE &&
+                    record.sampleKind != RecordPolicy.SAMPLE_NONE
+                if (!replaceSample) {
+                    if (timeChanged) {
+                        db.execSQL(
+                            "UPDATE UsageRecord SET time_millis=?,last_time_millis=?,event_count=? WHERE id=?",
+                            arrayOf<Any?>(mergedTimeMillis, mergedLastTimeMillis, mergedEventCount, existing.id),
+                        )
+                    } else {
+                        db.execSQL(
+                            "UPDATE UsageRecord SET last_time_millis=?,event_count=? WHERE id=?",
+                            arrayOf<Any?>(mergedLastTimeMillis, mergedEventCount, existing.id),
+                        )
+                    }
+                } else if (timeChanged) {
+                    db.execSQL(
+                        """UPDATE UsageRecord SET time_millis=?,last_time_millis=?,event_count=?,data=?,mime_type=?,intercepted=?,
+                            sample_kind=?,sample_time_millis=?,details_truncated=? WHERE id=?""",
+                        arrayOf<Any?>(
+                            mergedTimeMillis, mergedLastTimeMillis, mergedEventCount,
+                            ListConverter.listToString(record.data), ListConverter.listToString(record.mimeType),
+                            ListConverter.booleanListToString(record.intercepted), record.sampleKind,
+                            record.sampleTimeMillis, if (record.detailsTruncated) 1 else 0, existing.id,
+                        ),
+                    )
+                } else {
+                    db.execSQL(
+                        """UPDATE UsageRecord SET last_time_millis=?,event_count=?,data=?,mime_type=?,intercepted=?,
+                            sample_kind=?,sample_time_millis=?,details_truncated=? WHERE id=?""",
+                        arrayOf<Any?>(
+                            mergedLastTimeMillis, mergedEventCount,
+                            ListConverter.listToString(record.data), ListConverter.listToString(record.mimeType),
+                            ListConverter.booleanListToString(record.intercepted), record.sampleKind,
+                            record.sampleTimeMillis, if (record.detailsTruncated) 1 else 0, existing.id,
+                        ),
+                    )
+                }
                 return
             }
         }

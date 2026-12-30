@@ -36,16 +36,26 @@ class RecordWriter(
         if (enabled) buffer.query(packageName, table, filtered, now) else null
 
     fun offer(record: MediaProviderRecord, ticket: RecordBuffer.Ticket? = null) {
-        if (enabled && buffer.offer(record, ticket)) {
-            synchronized(buffer) {
-                if (!handler.hasCallbacks(flush)) handler.postDelayed(flush, 100)
-            }
+        if (!enabled) return
+        synchronized(buffer) {
+            if (!buffer.offer(record, ticket)) return
+            if (!closed) scheduler.schedule(buffer.hasPending(), buffer.hasPriorityPending())
         }
     }
 
-    private val flush: Runnable = Runnable {
+    private val flush: Runnable = Runnable { runFlush() }
+    private val scheduler = FlushScheduler(
+        postDelayed = { runnable, delay -> handler.postDelayed(runnable, delay) },
+        removeCallbacks = { runnable -> handler.removeCallbacks(runnable) },
+        task = flush,
+    )
+
+    private fun runFlush() {
+        val batch = synchronized(buffer) {
+            scheduler.onRunStart()
+            if (!closed && ready) buffer.drain() else emptyList()
+        }
         if (!closed && ready) {
-            val batch = buffer.drain()
             try {
                 if (buffer.enabled && batch.isNotEmpty()) {
                     if (store!!.append(batch, System.currentTimeMillis())) signalChange()
@@ -65,11 +75,10 @@ class RecordWriter(
                 L.e("Record batch dropped", failure)
             }
             synchronized(buffer) {
-                if (buffer.hasPending() && !handler.hasCallbacks(flushTask())) handler.postDelayed(flushTask(), 100)
+                if (!closed) scheduler.schedule(buffer.hasPending(), buffer.hasPriorityPending())
             }
         }
     }
-    private fun flushTask(): Runnable = flush
 
     private val maintenanceTask = Runnable { maintenance() }
 
@@ -105,11 +114,17 @@ class RecordWriter(
     }
 
     fun setEnabled(value: Boolean) {
-        buffer.setEnabled(value)
+        synchronized(buffer) {
+            buffer.setEnabled(value)
+            if (!value) scheduler.cancel()
+        }
         // The barrier ensures a batch already running finishes before disabling returns.
         if (!value) {
             barrier {
-                buffer.reset()
+                synchronized(buffer) {
+                    buffer.reset()
+                    scheduler.cancel()
+                }
                 handler.removeCallbacks(maintenanceTask)
                 handler.post(maintenanceTask)
             }
@@ -121,7 +136,10 @@ class RecordWriter(
 
     fun clear() = barrier {
         val current = store ?: RecordStore(database.openHelper.writableDatabase, file).also { store = it; ready = true }
-        buffer.reset()
+        synchronized(buffer) {
+            buffer.reset()
+            scheduler.cancel()
+        }
         current.clear()
         signalChange()
         handler.removeCallbacks(maintenanceTask)
@@ -154,10 +172,56 @@ class RecordWriter(
     init { handler.post(maintenanceTask) }
 
     fun close() {
-        closed = true
-        ready = false
-        buffer.setEnabled(false)
+        synchronized(buffer) {
+            closed = true
+            ready = false
+            buffer.setEnabled(false)
+            scheduler.cancel()
+        }
         handler.removeCallbacksAndMessages(null)
         handler.post { database.close(); thread.quitSafely() }
+    }
+
+    companion object {
+        internal const val FAST_FLUSH_DELAY_MS = 100L
+        internal const val COALESCE_FLUSH_DELAY_MS = 2_000L
+    }
+}
+
+internal class FlushScheduler(
+    private val postDelayed: (Runnable, Long) -> Unit,
+    private val removeCallbacks: (Runnable) -> Unit,
+    private val task: Runnable,
+) {
+    var scheduledDelayMs: Long? = null
+        private set
+
+    fun schedule(hasPending: Boolean, hasPriorityPending: Boolean) {
+        if (!hasPending) return
+        val desiredDelay = if (hasPriorityPending) {
+            RecordWriter.FAST_FLUSH_DELAY_MS
+        } else {
+            RecordWriter.COALESCE_FLUSH_DELAY_MS
+        }
+        val current = scheduledDelayMs
+        if (current == null) {
+            scheduledDelayMs = desiredDelay
+            postDelayed(task, desiredDelay)
+        } else if (desiredDelay < current) {
+            removeCallbacks(task)
+            scheduledDelayMs = desiredDelay
+            postDelayed(task, desiredDelay)
+        }
+    }
+
+    fun onRunStart() {
+        scheduledDelayMs = null
+    }
+
+    fun cancel() {
+        if (scheduledDelayMs != null) {
+            removeCallbacks(task)
+            scheduledDelayMs = null
+        }
     }
 }

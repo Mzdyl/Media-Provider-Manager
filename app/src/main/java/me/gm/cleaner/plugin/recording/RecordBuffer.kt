@@ -47,6 +47,12 @@ class RecordBuffer(initiallyEnabled: Boolean, private val session: String = UUID
     @Synchronized fun noteDropped(count: Long) { dropped += minOf(count, Long.MAX_VALUE - dropped) }
 
     @Synchronized fun hasPending() = pending.isNotEmpty()
+    @Synchronized fun hasPriorityPending() = pending.values.any(::isPriority)
     @Synchronized fun reset() { generation++; pending.clear(); sampled.clear() }
     @Synchronized fun setEnabled(value: Boolean) { enabled = value; if (!value) reset() }
+
+    companion object {
+        internal fun isPriority(record: MediaProviderRecord): Boolean =
+            record.operation != OP_QUERY || record.aggregateKey == null || record.sampleKind != RecordPolicy.SAMPLE_NONE
+    }
 }
