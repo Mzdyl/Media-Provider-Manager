@@ -115,6 +115,11 @@
     <string name="restart_scope_hint">The framework is connected, but the current module is not running in MediaProvider yet. Check the selected scopes and restart them.</string>
     <string name="no_apps_found">No apps found</string>
     <string name="no_usage_records_found">No usage records found</string>
+    <string name="no_usage_records_filtered_subtitle">%1$s · Some records may be hidden by active filters</string>
+    <string name="previous_day">Previous day</string>
+    <string name="next_day">Next day</string>
+    <string name="clear_search">Clear search</string>
+    <string name="reset_filters">Reset filters</string>
     <string name="no_templates">No templates yet</string>
     <string name="all_apps">All apps</string>
     <string name="apps_selected_count">%d app(s) selected</string>
