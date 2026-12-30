@@ -36,6 +36,7 @@
     <string name="menu_sort_by_app_name_title">应用名</string>
     <string name="menu_sort_by_update_time_title">更新时间</string>
     <string name="menu_rule_count">规则数</string>
+    <string name="configured_apps_only">仅显示已配置应用</string>
     <string name="delete">删除</string>
     <string name="pick_date_title">选择日期</string>
     <string name="menu_hide_query_title">查询记录</string>
@@ -124,6 +125,13 @@
     <string name="clear_search">清除搜索</string>
     <string name="reset_filters">重置筛选</string>
     <string name="no_templates">还没有模板</string>
+    <string name="no_templates_found">没有匹配的模板</string>
+    <string name="duplicate_template">复制模板</string>
+    <string name="duplicate_template_name">%1$s（副本）</string>
+    <string name="duplicate_template_name_numbered">%1$s（副本 %2$d）</string>
+    <string name="select_all_visible">全选当前可见</string>
+    <string name="clear_all">清空</string>
+    <string name="invert_selection">反选</string>
     <string name="apps_selected_count">已选择 %d 个应用</string>
     <string name="template_save_validation">请填写模板名并至少选择一个挂钩操作</string>
     <string name="template_name_exists">模板名已存在</string>
@@ -147,7 +155,7 @@
     <string name="path_picker_failed">无法解析该目录，请选择本地存储目录或手动输入绝对路径。</string>
     <string name="media_types_hint">勾选允许访问的类型。不选或全选表示不限制类型；路径过滤仍生效。</string>
     <string name="filter_paths_hint">从媒体查询中隐藏这些目录及子目录。应用已有缓存和云端副本可能仍然显示。</string>
-    <string name="template_scope_hint">应用于 %1$d 个应用。点击保存后生效；在应用管理中添加或移除应用。</string>
+    <string name="template_scope_hint">应用于 %1$d 个应用。点击保存后生效；可直接通过“选择应用”或在应用管理中添加或移除应用。</string>
     <string name="record_policy_summary">最多保留 7 天、5000 组；旧库回收后日志库不超过 64 MiB。列表显示最近 500 组。采样记录不等于完整审计。</string>
     <string name="record_clear_explanation">立即隐藏全部历史记录，磁盘空间由后台分批回收；旧历史不会再次导入。不会删除媒体文件或过滤规则。</string>
     <string name="record_clear_error">清空记录失败，请稍后重试。</string>

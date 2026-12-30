@@ -11,6 +11,7 @@ import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
@@ -32,6 +33,7 @@ import me.gm.cleaner.plugin.ui.screens.settings.SettingsScreen
 import me.gm.cleaner.plugin.ui.screens.settings.evaluateBackup
 import me.gm.cleaner.plugin.ui.screens.settings.evaluateRestore
 import me.gm.cleaner.plugin.ui.screens.templates.TemplatesScreen
+import me.gm.cleaner.plugin.ui.screens.templates.buildDuplicateTemplateName
 import me.gm.cleaner.plugin.ui.screens.usagerecord.UsageRecordScreen
 import me.gm.cleaner.plugin.util.collatorComparator
 
@@ -126,7 +128,11 @@ fun AppNavHost(
                     }
                 },
                 onOpenDrawer = onOpenDrawer,
-                onTemplatesClick = { navController.navigate(AppRoute.Templates) },
+                onTemplatesClick = {
+                    navController.navigate(AppRoute.Templates) {
+                        launchSingleTop = true
+                    }
+                },
                 onBackup = {
                     val result = withContext(Dispatchers.IO) {
                         evaluateBackup(
@@ -164,10 +170,11 @@ fun AppNavHost(
             )
         }
         composable<AppRoute.Templates> {
+            val resources = LocalResources.current
             TemplatesScreen(
                 templates = templateList,
                 binderViewModel = binderViewModel,
-                onNavigateBack = { navController.popBackStack() },
+                onOpenDrawer = onOpenDrawer,
                 onCreateTemplate = { navController.navigate(AppRoute.CreateTemplate()) },
                 onDeleteTemplate = { template ->
                     withContext(Dispatchers.IO) {
@@ -181,6 +188,26 @@ fun AppNavHost(
                         AppRoute.CreateTemplate(
                             originalTemplateName = template.templateName,
                             templateName = template.templateName,
+                            hookOperation = template.hookOperation,
+                            packageNames = template.applyToApp,
+                            permittedMediaTypes = template.permittedMediaTypes?.map { it.toString() },
+                            filterPaths = template.filterPath,
+                        )
+                    )
+                },
+                onDuplicateTemplate = { template ->
+                    val duplicateName = buildDuplicateTemplateName(
+                        baseName = template.templateName,
+                        existingNames = templateList.map { it.templateName }.toSet(),
+                        copyFormat = { name -> resources.getString(R.string.duplicate_template_name, name) },
+                        numberedCopyFormat = { name, index ->
+                            resources.getString(R.string.duplicate_template_name_numbered, name, index)
+                        },
+                    )
+                    navController.navigate(
+                        AppRoute.CreateTemplate(
+                            originalTemplateName = null,
+                            templateName = duplicateName,
                             hookOperation = template.hookOperation,
                             packageNames = template.applyToApp,
                             permittedMediaTypes = template.permittedMediaTypes?.map { it.toString() },

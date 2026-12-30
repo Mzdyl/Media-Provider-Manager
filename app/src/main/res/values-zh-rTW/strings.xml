@@ -36,6 +36,7 @@
     <string name="menu_sort_by_app_name_title">應用名</string>
     <string name="menu_sort_by_update_time_title">更新時間</string>
     <string name="menu_rule_count">規則數</string>
+    <string name="configured_apps_only">僅顯示已設定應用程式</string>
     <string name="delete">刪除</string>
     <string name="pick_date_title">選擇日期</string>
     <string name="menu_hide_query_title">查詢記錄</string>
@@ -126,6 +127,13 @@
     <string name="clear_search">清除搜尋</string>
     <string name="reset_filters">重設篩選</string>
     <string name="no_templates">尚無模板</string>
+    <string name="no_templates_found">找不到相符的模板</string>
+    <string name="duplicate_template">複製模板</string>
+    <string name="duplicate_template_name">%1$s（複本）</string>
+    <string name="duplicate_template_name_numbered">%1$s（複本 %2$d）</string>
+    <string name="select_all_visible">全選目前可見</string>
+    <string name="clear_all">清除</string>
+    <string name="invert_selection">反向選取</string>
     <string name="apps_selected_count">已選擇 %d 個應用程式</string>
     <string name="template_save_validation">請填寫模板名稱並至少選擇一個掛鉤操作</string>
     <string name="template_name_exists">模板名稱已存在</string>
@@ -147,7 +155,7 @@
     <string name="path_picker_failed">無法解析此目錄，請選擇本機儲存目錄或手動輸入絕對路徑。</string>
     <string name="media_types_hint">勾選允許存取的類型。不選或全選表示不限制類型；路徑過濾仍生效。</string>
     <string name="filter_paths_hint">從媒體查詢中隱藏這些目錄及子目錄。應用程式既有快取和雲端副本可能仍然顯示。</string>
-    <string name="template_scope_hint">套用至 %1$d 個應用程式。點選儲存後生效；在應用程式管理中新增或移除應用程式。</string>
+    <string name="template_scope_hint">套用至 %1$d 個應用程式。點選儲存後生效；可直接透過「選擇應用程式」或在應用程式管理中新增或移除應用程式。</string>
     <string name="record_policy_summary">最多保留 7 天、5000 組；舊庫回收後記錄庫不超過 64 MiB。清單顯示最近 500 組。採樣記錄不等於完整稽核。</string>
     <string name="record_clear_explanation">立即隱藏全部歷史記錄，磁碟空間由背景分批回收；舊歷史不會再次匯入。不會刪除媒體檔案或過濾規則。</string>
     <string name="record_clear_error">清空記錄失敗，請稍後重試。</string>

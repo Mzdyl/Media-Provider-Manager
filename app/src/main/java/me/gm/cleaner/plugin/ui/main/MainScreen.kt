@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Rule
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
@@ -71,6 +72,7 @@ import androidx.navigation.compose.rememberNavController
 
 private fun mapOldDestinationIdToRoute(id: Int): Any? = when (id) {
     R.id.applist_fragment -> AppRoute.AppList
+    R.id.templates_fragment -> AppRoute.Templates
     R.id.usage_record_fragment -> AppRoute.UsageRecord
     R.id.settings_fragment -> AppRoute.Settings
     R.id.about_fragment -> AppRoute.About
@@ -86,6 +88,7 @@ data class DrawerItem(
 
 val drawerItems = listOf(
     DrawerItem(AppRoute.AppList, R.string.app_management, Icons.Outlined.Web, section = R.string.module),
+    DrawerItem(AppRoute.Templates, R.string.template_management_title, Icons.AutoMirrored.Filled.Rule, section = R.string.module),
     DrawerItem(AppRoute.UsageRecord, R.string.usage_record, Icons.Outlined.History, section = R.string.module),
     DrawerItem(AppRoute.Settings, R.string.settings, Icons.Default.Settings, section = R.string.module),
     DrawerItem(AppRoute.About, R.string.about, Icons.Default.Info),
@@ -156,6 +159,7 @@ fun MainScreen() {
                             }
                             RootPreferences.startDestination = when (item.route) {
                                 AppRoute.AppList -> R.id.applist_fragment
+                                AppRoute.Templates -> R.id.templates_fragment
                                 AppRoute.UsageRecord -> R.id.usage_record_fragment
                                 AppRoute.Settings -> R.id.settings_fragment
                                 AppRoute.About -> R.id.about_fragment

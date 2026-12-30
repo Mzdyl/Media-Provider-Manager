@@ -47,7 +47,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.R
-import me.gm.cleaner.plugin.dao.RootPreferences
 import me.gm.cleaner.plugin.model.SpIdentifiers
 import me.gm.cleaner.plugin.ui.components.AppIcon
 import me.gm.cleaner.plugin.ui.components.EmptyStateCard
@@ -74,9 +73,6 @@ fun AppListScreen(
     val appsState by viewModel.appsFlow.collectAsStateWithLifecycle(initialValue = null)
     val isSearching by viewModel.isSearchingFlow.collectAsStateWithLifecycle()
     val searchQuery by viewModel.queryTextFlow.collectAsStateWithLifecycle()
-    val showRuleCount by RootPreferences.ruleCountFlowable.asFlow().collectAsStateWithLifecycle(
-        initialValue = RootPreferences.ruleCountFlowable.value
-    )
     val remoteSpCache by binderViewModel.remoteSpCacheLiveData.observeAsState()
     val templateSp = remoteSpCache?.get(SpIdentifiers.TEMPLATE_PREFERENCES)
     val pullToRefreshState = rememberPullToRefreshState()
@@ -167,7 +163,6 @@ fun AppListScreen(
                     AppListContent(
                         state = state,
                         paddingValues = paddingValues,
-                        showRuleCount = showRuleCount,
                         pullToRefreshState = pullToRefreshState,
                         onRefresh = { viewModel.load() },
                         onAppClick = onAppClick,
@@ -179,7 +174,6 @@ fun AppListScreen(
                 AppListContent(
                     state = state,
                     paddingValues = paddingValues,
-                    showRuleCount = showRuleCount,
                     pullToRefreshState = pullToRefreshState,
                     onRefresh = { viewModel.load() },
                     onAppClick = onAppClick,
@@ -194,7 +188,6 @@ fun AppListScreen(
 private fun AppListContent(
     state: AppListState,
     paddingValues: PaddingValues,
-    showRuleCount: Boolean,
     pullToRefreshState: androidx.compose.material3.pulltorefresh.PullToRefreshState,
     onRefresh: () -> Unit,
     onAppClick: (packageName: String, label: String) -> Unit,
@@ -270,7 +263,6 @@ private fun AppListContent(
                 ) { app ->
                     AppListItem(
                         app = app,
-                        showRuleCount = showRuleCount,
                         onClick = { onAppClick(app.packageInfo.packageName, app.label) },
                     )
                 }
@@ -282,7 +274,6 @@ private fun AppListContent(
 @Composable
 private fun AppListItem(
     app: AppListModel,
-    showRuleCount: Boolean,
     onClick: () -> Unit,
 ) {
     Card(
@@ -323,7 +314,7 @@ private fun AppListItem(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (showRuleCount && app.ruleCount > 0) {
+            if (app.ruleCount > 0) {
                 AssistChip(
                     onClick = onClick,
                     label = { Text("${app.ruleCount}", style = MaterialTheme.typography.labelMedium) },

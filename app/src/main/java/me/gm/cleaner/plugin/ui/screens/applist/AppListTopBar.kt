@@ -46,7 +46,7 @@ fun AppListTopBar(
     var showSortMenu by remember { mutableStateOf(false) }
     val currentSort by RootPreferences.sortByFlowable.asFlow().collectAsStateWithLifecycle(initialValue = RootPreferences.sortByFlowable.value)
     val hideSystemApp by RootPreferences.isHideSystemAppFlowable.asFlow().collectAsStateWithLifecycle(initialValue = RootPreferences.isHideSystemAppFlowable.value)
-    val showRuleCount by RootPreferences.ruleCountFlowable.asFlow().collectAsStateWithLifecycle(initialValue = RootPreferences.ruleCountFlowable.value)
+    val configuredOnly by RootPreferences.isConfiguredOnlyFlowable.asFlow().collectAsStateWithLifecycle(initialValue = RootPreferences.isConfiguredOnlyFlowable.value)
 
     Column {
         TopLevelTopBar(
@@ -92,6 +92,19 @@ fun AppListTopBar(
                             )
                         },
                     )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.menu_rule_count)) },
+                        onClick = {
+                            RootPreferences.sortByFlowable.value = RootPreferences.SORT_BY_RULE_COUNT
+                            showSortMenu = false
+                        },
+                        trailingIcon = {
+                            Checkbox(
+                                checked = currentSort == RootPreferences.SORT_BY_RULE_COUNT,
+                                onCheckedChange = null,
+                            )
+                        },
+                    )
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.hide_system_apps)) },
@@ -102,12 +115,12 @@ fun AppListTopBar(
                         trailingIcon = { Checkbox(checked = hideSystemApp, onCheckedChange = null) },
                     )
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_rule_count)) },
+                        text = { Text(stringResource(R.string.configured_apps_only)) },
                         onClick = {
-                            RootPreferences.ruleCountFlowable.value = !showRuleCount
+                            RootPreferences.isConfiguredOnlyFlowable.value = !configuredOnly
                             showSortMenu = false
                         },
-                        trailingIcon = { Checkbox(checked = showRuleCount, onCheckedChange = null) },
+                        trailingIcon = { Checkbox(checked = configuredOnly, onCheckedChange = null) },
                     )
                 }
             },

@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.dao.RootPreferences
 import me.gm.cleaner.plugin.dao.RootPreferences.SORT_BY_APP_NAME
+import me.gm.cleaner.plugin.dao.RootPreferences.SORT_BY_RULE_COUNT
 import me.gm.cleaner.plugin.dao.RootPreferences.SORT_BY_UPDATE_TIME
 import me.gm.cleaner.plugin.ktx.getValue
 import me.gm.cleaner.plugin.ktx.setValue
@@ -55,22 +56,22 @@ class AppListViewModel(
     private var loadJob: Job? = null
 
     private val isHideSystemAppFlow = RootPreferences.isHideSystemAppFlowable.asFlow()
+    private val isConfiguredOnlyFlow = RootPreferences.isConfiguredOnlyFlowable.asFlow()
     private val sortByFlow = RootPreferences.sortByFlowable.asFlow()
-    private val ruleCountFlow = RootPreferences.ruleCountFlowable.asFlow()
     private val filtersFlow =
         combine(
             _isSearchingFlow,
             _queryTextFlow,
             isHideSystemAppFlow,
+            isConfiguredOnlyFlow,
             sortByFlow,
-            ruleCountFlow,
-        ) { isSearching, queryText, isHideSystemApp, sortBy, ruleCount ->
+        ) { isSearching, queryText, isHideSystemApp, isConfiguredOnly, sortBy ->
             AppListFilterState(
                 isSearching = isSearching,
                 queryText = queryText.trim(),
                 isHideSystemApp = isHideSystemApp,
+                isConfiguredOnly = isConfiguredOnly,
                 sortBy = sortBy,
-                ruleCount = ruleCount,
             )
         }
 
@@ -80,44 +81,15 @@ class AppListViewModel(
                 is AppListState.Loading -> AppListState.Loading(
                     progress = apps.progress,
                     list = apps.list?.let {
-                        transformList(it, filters)
+                        transformAppList(it, filters)
                     },
                 )
                 is AppListState.Done -> AppListState.Done(
-                    transformList(apps.list, filters)
+                    transformAppList(apps.list, filters)
                 )
                 AppListState.Inactive -> AppListState.Inactive
             }
         }
-
-    private fun transformList(
-        list: List<AppListModel>,
-        filters: AppListFilterState,
-    ): List<AppListModel> {
-        var sequence = list.asSequence()
-        if (filters.isHideSystemApp) {
-            sequence = sequence.filter {
-                val flags = it.packageInfo.applicationInfo?.flags ?: 0
-                val systemFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
-                flags and systemFlags == 0
-            }
-        }
-        if (filters.isSearching && filters.queryText.isNotBlank()) {
-            sequence = sequence.filter {
-                it.label.contains(filters.queryText, true) ||
-                    it.packageInfo.packageName.contains(filters.queryText, true)
-            }
-        }
-        sequence = when (filters.sortBy) {
-            SORT_BY_APP_NAME -> sequence.sortedWith(collatorComparator { it.label })
-            SORT_BY_UPDATE_TIME -> sequence.sortedBy { -it.packageInfo.lastUpdateTime }
-            else -> throw IllegalArgumentException()
-        }
-        if (filters.ruleCount) {
-            sequence = sequence.sortedBy { -it.ruleCount }
-        }
-        return sequence.toList()
-    }
 
     private fun currentVisibleList(): List<AppListModel>? = when (val state = _appsFlow.value) {
         is AppListState.Done -> state.list
@@ -176,13 +148,64 @@ class AppListViewModel(
     }
 }
 
-private data class AppListFilterState(
+internal data class AppListFilterState(
     val isSearching: Boolean,
     val queryText: String,
     val isHideSystemApp: Boolean,
+    val isConfiguredOnly: Boolean,
     val sortBy: Int,
-    val ruleCount: Boolean,
 )
+
+internal fun transformAppList(
+    list: List<AppListModel>,
+    filters: AppListFilterState,
+): List<AppListModel> = filterAndSortApps(
+    list = list,
+    filters = filters,
+    label = { it.label },
+    packageName = { it.packageInfo.packageName },
+    isSystemApp = {
+        val flags = it.packageInfo.applicationInfo?.flags ?: 0
+        val systemFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+        flags and systemFlags != 0
+    },
+    lastUpdateTime = { it.packageInfo.lastUpdateTime },
+    ruleCount = { it.ruleCount },
+)
+
+internal fun <T> filterAndSortApps(
+    list: List<T>,
+    filters: AppListFilterState,
+    label: (T) -> String,
+    packageName: (T) -> String,
+    isSystemApp: (T) -> Boolean,
+    lastUpdateTime: (T) -> Long,
+    ruleCount: (T) -> Int,
+): List<T> {
+    var sequence = list.asSequence()
+    if (filters.isHideSystemApp) {
+        sequence = sequence.filterNot(isSystemApp)
+    }
+    if (filters.isConfiguredOnly) {
+        sequence = sequence.filter { ruleCount(it) > 0 }
+    }
+    if (filters.isSearching && filters.queryText.isNotBlank()) {
+        sequence = sequence.filter {
+            label(it).contains(filters.queryText, true) ||
+                packageName(it).contains(filters.queryText, true)
+        }
+    }
+    sequence = when (filters.sortBy) {
+        SORT_BY_APP_NAME -> sequence.sortedWith(collatorComparator(label))
+        SORT_BY_UPDATE_TIME -> sequence.sortedBy { -lastUpdateTime(it) }
+        SORT_BY_RULE_COUNT -> sequence.sortedWith(
+            compareByDescending(ruleCount)
+                .then(collatorComparator(label))
+        )
+        else -> sequence.sortedWith(collatorComparator(label))
+    }
+    return sequence.toList()
+}
 
 sealed class AppListState {
     data class Loading(
