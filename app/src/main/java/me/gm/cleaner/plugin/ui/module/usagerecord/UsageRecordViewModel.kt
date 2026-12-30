@@ -24,13 +24,17 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_DELETE
@@ -56,37 +60,60 @@ class UsageRecordViewModel(
     private val _droppedCount = MutableStateFlow(0L)
     val droppedCount: StateFlow<Long> = _droppedCount.asStateFlow()
 
-    private val _isSearchingFlow: MutableStateFlow<Boolean> = MutableStateFlow(false)
-    val isSearchingFlow: StateFlow<Boolean> = _isSearchingFlow.asStateFlow()
-    var isSearching: Boolean by _isSearchingFlow
-    private val _queryTextFlow: MutableStateFlow<String> = MutableStateFlow("")
-    val queryTextFlow: StateFlow<String> = _queryTextFlow.asStateFlow()
-    var queryText: String by _queryTextFlow
-    private val _selectedDateFlow: MutableStateFlow<LocalDate> = MutableStateFlow(LocalDate.now())
-    val selectedDateFlow: StateFlow<LocalDate> = _selectedDateFlow.asStateFlow()
+    // Cache for package info to avoid repeated Binder calls (supports negative lookups safely)
+    private val packageInfoCache = HashMap<String, Optional<PackageInfo>>()
+
+    private val pipeline = UsageRecordPipeline(
+        scope = viewModelScope,
+        isHideQueryFlow = RootPreferences.isHideQueryFlowable.asFlow(),
+        isHideInsertFlow = RootPreferences.isHideInsertFlowable.asFlow(),
+        isHideDeleteFlow = RootPreferences.isHideDeleteFlowable.asFlow(),
+        loadRecords = { params ->
+            val (start, end) = calculateSelectedTime(params.date)
+            load(
+                start = start,
+                end = end,
+                isHideQuery = params.isHideQuery,
+                isHideInsert = params.isHideInsert,
+                isHideDelete = params.isHideDelete,
+            )
+        },
+    )
+
+    val isSearchingFlow: StateFlow<Boolean> = pipeline.isSearchingFlow
+    var isSearching: Boolean
+        get() = pipeline.isSearching
+        set(value) {
+            pipeline.isSearching = value
+        }
+    val queryTextFlow: StateFlow<String> = pipeline.queryTextFlow
+    var queryText: String
+        get() = pipeline.queryText
+        set(value) {
+            pipeline.queryText = value
+        }
+    val selectedDateFlow: StateFlow<LocalDate> = pipeline.selectedDateFlow
+    val recordsFlow: Flow<UsageRecordState> = pipeline.recordsFlow
 
     fun selectDate(date: LocalDate) {
-        _selectedDateFlow.value = date
+        pipeline.selectDate(date)
     }
 
-    private val _recordsFlow = MutableStateFlow<UsageRecordState>(UsageRecordState.Loading)
-    val recordsFlow =
-        combine(_recordsFlow, _isSearchingFlow, _queryTextFlow) { source, isSearching, queryText ->
-            when (source) {
-                is UsageRecordState.Loading -> UsageRecordState.Loading
-                is UsageRecordState.Done -> withContext(Dispatchers.Default) {
-                    var sequence = source.list.asSequence()
-                    if (isSearching) {
-                        sequence = sequence.filter {
-                            it.data.any { data -> data.contains(queryText, true) } ||
-                                it.label?.contains(queryText, true) == true ||
-                                it.packageName.contains(queryText, true)
-                        }
-                    }
-                    UsageRecordState.Done(sequence.toList())
-                }
-            }
-        }
+    fun stepDate(days: Long) {
+        pipeline.stepDate(days)
+    }
+
+    fun toggleSearch() {
+        pipeline.toggleSearch()
+    }
+
+    fun reload() {
+        pipeline.reload()
+    }
+
+    fun onMediaChanged() {
+        pipeline.onMediaChanged()
+    }
 
     /**
      * Find the start and the end epoch millis of a local calendar day.
@@ -127,30 +154,21 @@ class UsageRecordViewModel(
         return@withContext emptyList()
     }
 
-    // Cache for package info to avoid repeated Binder calls (supports negative lookups safely)
-    private val packageInfoCache = HashMap<String, Optional<PackageInfo>>()
-
     private suspend fun load(
         start: Long, end: Long,
         isHideQuery: Boolean, isHideInsert: Boolean, isHideDelete: Boolean
-    ): UsageRecordState = withContext(Dispatchers.IO) {
+    ): List<MediaProviderRecord> = withContext(Dispatchers.IO) {
         val statusJson = runCatching {
             JSONObject(binderViewModel.recordStorageStatus())
         }.getOrNull()
         _storageState.value = statusJson?.optString("state", "error") ?: "error"
         _droppedCount.value = statusJson?.optLong("dropped", 0L) ?: 0L
+        val operations = buildEnabledOperations(isHideQuery, isHideInsert, isHideDelete)
+        if (operations.isEmpty()) {
+            return@withContext emptyList()
+        }
         val packageManager = getApplication<Application>().packageManager
-        val operations = mutableListOf<Int>()
-        if (!isHideQuery) {
-            operations += OP_QUERY
-        }
-        if (!isHideInsert) {
-            operations += OP_INSERT
-        }
-        if (!isHideDelete) {
-            operations += OP_DELETE
-        }
-        val records = queryRecord(start, end, operations).map { record ->
+        queryRecord(start, end, operations).map { record ->
             val cached = synchronized(packageInfoCache) {
                 packageInfoCache[record.packageName]
             }
@@ -170,48 +188,6 @@ class UsageRecordViewModel(
             record.label = pi?.applicationInfo?.loadLabel(packageManager)?.toString()
             record
         }
-        UsageRecordState.Done(records)
-    }
-
-    private val isHideQueryFlow: StateFlow<Boolean> = RootPreferences.isHideQueryFlowable.asFlow()
-    private val isHideInsertFlow: StateFlow<Boolean> = RootPreferences.isHideInsertFlowable.asFlow()
-    private val isHideDeleteFlow: StateFlow<Boolean> = RootPreferences.isHideDeleteFlowable.asFlow()
-    private var reloadJob: Job? = null
-
-    fun reload() {
-        reloadJob?.cancel()
-        _recordsFlow.value = UsageRecordState.Loading
-        reloadJob = viewModelScope.launch {
-            val (start, end) = calculateSelectedTime(_selectedDateFlow.value)
-            _recordsFlow.value = load(
-                start, end,
-                isHideQueryFlow.value,
-                isHideInsertFlow.value,
-                isHideDeleteFlow.value,
-            )
-        }
-    }
-
-    // Listen to filter preferences changes and reload data automatically
-    private var filterPreferencesJob = viewModelScope.launch {
-        combine(
-            isHideQueryFlow,
-            isHideInsertFlow,
-            isHideDeleteFlow,
-            _selectedDateFlow,
-        ) { isHideQuery, isHideInsert, isHideDelete, selectedDate ->
-            UsageRecordQueryParams(selectedDate, isHideQuery, isHideInsert, isHideDelete)
-        }.collectLatest { params ->
-            _recordsFlow.value = UsageRecordState.Loading
-            val (start, end) = calculateSelectedTime(params.date)
-            _recordsFlow.value = load(
-                start,
-                end,
-                params.isHideQuery,
-                params.isHideInsert,
-                params.isHideDelete,
-            )
-        }
     }
 
     override fun onCleared() {
@@ -219,8 +195,7 @@ class UsageRecordViewModel(
         synchronized(packageInfoCache) {
             packageInfoCache.clear()
         }
-        reloadJob?.cancel()
-        filterPreferencesJob.cancel()
+        pipeline.cancel()
     }
 
     companion object {
@@ -235,14 +210,135 @@ class UsageRecordViewModel(
     }
 }
 
-private data class UsageRecordQueryParams(
+internal fun buildEnabledOperations(
+    isHideQuery: Boolean,
+    isHideInsert: Boolean,
+    isHideDelete: Boolean,
+): List<Int> = buildList(3) {
+    if (!isHideQuery) add(OP_QUERY)
+    if (!isHideInsert) add(OP_INSERT)
+    if (!isHideDelete) add(OP_DELETE)
+}
+
+internal class UsageRecordPipeline(
+    scope: CoroutineScope,
+    isHideQueryFlow: StateFlow<Boolean>,
+    isHideInsertFlow: StateFlow<Boolean>,
+    isHideDeleteFlow: StateFlow<Boolean>,
+    private val loadRecords: suspend (UsageRecordQueryParams) -> List<MediaProviderRecord>,
+    private val todayProvider: () -> LocalDate = { LocalDate.now() },
+    private val filterDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) {
+    private val _isSearchingFlow: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val isSearchingFlow: StateFlow<Boolean> = _isSearchingFlow.asStateFlow()
+    var isSearching: Boolean by _isSearchingFlow
+
+    private val _queryTextFlow: MutableStateFlow<String> = MutableStateFlow("")
+    val queryTextFlow: StateFlow<String> = _queryTextFlow.asStateFlow()
+    var queryText: String by _queryTextFlow
+
+    private val _selectedDateFlow: MutableStateFlow<LocalDate> = MutableStateFlow(todayProvider())
+    val selectedDateFlow: StateFlow<LocalDate> = _selectedDateFlow.asStateFlow()
+
+    private val _refreshTriggerFlow: MutableStateFlow<Long> = MutableStateFlow(0L)
+    private val _recordsFlow = MutableStateFlow<UsageRecordState>(UsageRecordState.Loading)
+
+    val recordsFlow: Flow<UsageRecordState> =
+        combine(_recordsFlow, _isSearchingFlow, _queryTextFlow) { source, isSearching, queryText ->
+            when (source) {
+                is UsageRecordState.Loading -> UsageRecordState.Loading
+                is UsageRecordState.Done -> withContext(filterDispatcher) {
+                    var sequence = source.list.asSequence()
+                    if (isSearching && queryText.isNotBlank()) {
+                        sequence = sequence.filter {
+                            it.data.any { data -> data.contains(queryText, true) } ||
+                                it.label?.contains(queryText, true) == true ||
+                                it.packageName.contains(queryText, true)
+                        }
+                    }
+                    UsageRecordState.Done(sequence.toList(), isRefreshing = source.isRefreshing)
+                }
+            }
+        }
+
+    private val loadJob: Job = scope.launch {
+        combine(
+            isHideQueryFlow,
+            isHideInsertFlow,
+            isHideDeleteFlow,
+            _selectedDateFlow,
+            _refreshTriggerFlow,
+        ) { isHideQuery, isHideInsert, isHideDelete, selectedDate, refreshToken ->
+            UsageRecordLoadRequest(
+                params = UsageRecordQueryParams(
+                    date = selectedDate,
+                    isHideQuery = isHideQuery,
+                    isHideInsert = isHideInsert,
+                    isHideDelete = isHideDelete,
+                ),
+                refreshToken = refreshToken,
+            )
+        }.collectLatest { request ->
+            _recordsFlow.update { current ->
+                when (current) {
+                    is UsageRecordState.Loading -> UsageRecordState.Loading
+                    is UsageRecordState.Done -> current.copy(isRefreshing = true)
+                }
+            }
+            val records = loadRecords(request.params)
+            _recordsFlow.value = UsageRecordState.Done(records, isRefreshing = false)
+        }
+    }
+
+    fun selectDate(date: LocalDate) {
+        _selectedDateFlow.value = date
+    }
+
+    fun stepDate(days: Long) {
+        val today = todayProvider()
+        val candidate = _selectedDateFlow.value.plusDays(days)
+        _selectedDateFlow.value = if (candidate.isAfter(today)) today else candidate
+    }
+
+    fun toggleSearch() {
+        val nextSearching = !_isSearchingFlow.value
+        _isSearchingFlow.value = nextSearching
+        if (!nextSearching) {
+            _queryTextFlow.value = ""
+        }
+    }
+
+    fun reload() {
+        _refreshTriggerFlow.update { it + 1L }
+    }
+
+    fun onMediaChanged() {
+        if (_selectedDateFlow.value == todayProvider()) {
+            reload()
+        }
+    }
+
+    fun cancel() {
+        loadJob.cancel()
+    }
+}
+
+internal data class UsageRecordQueryParams(
     val date: LocalDate,
     val isHideQuery: Boolean,
     val isHideInsert: Boolean,
     val isHideDelete: Boolean,
 )
 
+private data class UsageRecordLoadRequest(
+    val params: UsageRecordQueryParams,
+    val refreshToken: Long,
+)
+
 sealed class UsageRecordState {
     data object Loading : UsageRecordState()
-    data class Done(val list: List<MediaProviderRecord>) : UsageRecordState()
+    data class Done(
+        val list: List<MediaProviderRecord>,
+        val isRefreshing: Boolean = false,
+    ) : UsageRecordState()
 }

@@ -104,6 +104,11 @@
     <string name="restart_scope_hint">已连接框架，但媒体服务尚未运行当前版本的模块。请确认作用域已勾选，并重启相关进程。</string>
     <string name="no_apps_found">没有找到应用</string>
     <string name="no_usage_records_found">没有找到使用记录</string>
+    <string name="no_usage_records_filtered_subtitle">%1$s · 部分记录可能已被当前筛选条件隐藏</string>
+    <string name="previous_day">前一天</string>
+    <string name="next_day">后一天</string>
+    <string name="clear_search">清除搜索</string>
+    <string name="reset_filters">重置筛选</string>
     <string name="no_templates">还没有模板</string>
     <string name="apps_selected_count">已选择 %d 个应用</string>
     <string name="template_save_validation">请填写模板名并至少选择一个挂钩操作</string>

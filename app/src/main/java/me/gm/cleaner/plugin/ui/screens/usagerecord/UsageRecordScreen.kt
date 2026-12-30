@@ -22,12 +22,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ClearAll
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -86,6 +91,7 @@ import me.gm.cleaner.plugin.ui.module.BinderViewModel
 import me.gm.cleaner.plugin.ui.module.usagerecord.UsageRecordState
 import me.gm.cleaner.plugin.ui.module.usagerecord.UsageRecordViewModel
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -120,18 +126,23 @@ fun UsageRecordScreen(
     val observer = remember(viewModel) {
         object : IMediaChangeObserver.Stub() {
             override fun onChange() {
-                viewModel.reload()
+                viewModel.onMediaChanged()
             }
         }
     }
+    var hasStarted by remember { mutableStateOf(false) }
 
     LaunchedEffect(binderViewModel, observer, connectionGeneration) {
+        val isReconnect = hasStarted
+        hasStarted = true
         val connected = withContext(Dispatchers.IO) { binderViewModel.pingBinder() }
         if (!connected) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             binderViewModel.registerMediaChangeObserver(observer)
         }
-        viewModel.reload()
+        if (isReconnect) {
+            viewModel.reload()
+        }
         try {
             awaitCancellation()
         } finally {
@@ -203,6 +214,10 @@ fun UsageRecordScreen(
         initialValue = RootPreferences.isHideDeleteFlowable.value
     )
 
+    val hasHiddenOperationFilter = hideQuery || hideInsert || hideDelete
+    val hasActiveFilters = hasHiddenOperationFilter || searchQuery.isNotBlank()
+    val isToday = !selectedDate.isBefore(LocalDate.now())
+
     val selectedDateStr = remember(selectedDate) {
         selectedDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
     }
@@ -220,17 +235,25 @@ fun UsageRecordScreen(
                                 contentDescription = stringResource(R.string.pick_date_title),
                             )
                         }
-                        IconButton(onClick = { viewModel.isSearching = !viewModel.isSearching }) {
+                        IconButton(onClick = { viewModel.toggleSearch() }) {
                             Icon(
                                 imageVector = Icons.Default.Search,
                                 contentDescription = stringResource(R.string.search),
                             )
                         }
                         IconButton(onClick = { showFilterMenu = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = stringResource(R.string.filter),
-                            )
+                            BadgedBox(
+                                badge = {
+                                    if (hasHiddenOperationFilter) {
+                                        Badge()
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = stringResource(R.string.filter),
+                                )
+                            }
                         }
                         DropdownMenu(
                             expanded = showFilterMenu,
@@ -240,25 +263,22 @@ fun UsageRecordScreen(
                                 text = { Text(stringResource(R.string.menu_hide_query_title)) },
                                 onClick = {
                                     RootPreferences.isHideQueryFlowable.value = !hideQuery
-                                    showFilterMenu = false
                                 },
-                                trailingIcon = { Checkbox(checked = hideQuery, onCheckedChange = null) },
+                                trailingIcon = { Checkbox(checked = !hideQuery, onCheckedChange = null) },
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.menu_hide_insert_title)) },
                                 onClick = {
                                     RootPreferences.isHideInsertFlowable.value = !hideInsert
-                                    showFilterMenu = false
                                 },
-                                trailingIcon = { Checkbox(checked = hideInsert, onCheckedChange = null) },
+                                trailingIcon = { Checkbox(checked = !hideInsert, onCheckedChange = null) },
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.menu_hide_delete_title)) },
                                 onClick = {
                                     RootPreferences.isHideDeleteFlowable.value = !hideDelete
-                                    showFilterMenu = false
                                 },
-                                trailingIcon = { Checkbox(checked = hideDelete, onCheckedChange = null) },
+                                trailingIcon = { Checkbox(checked = !hideDelete, onCheckedChange = null) },
                             )
                             HorizontalDivider()
                             DropdownMenuItem(
@@ -284,11 +304,33 @@ fun UsageRecordScreen(
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = selectedDateStr,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            IconButton(onClick = { viewModel.stepDate(-1) }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    contentDescription = stringResource(R.string.previous_day),
+                                )
+                            }
+                            TextButton(onClick = { showDatePicker = true }) {
+                                Text(
+                                    text = selectedDateStr,
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                            IconButton(
+                                onClick = { viewModel.stepDate(1) },
+                                enabled = !isToday,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = stringResource(R.string.next_day),
+                                )
+                            }
+                        }
                         Text(stringResource(R.string.record_policy_summary), style = MaterialTheme.typography.bodySmall)
                         val statusMessage = when (storageState) {
                             "starting" -> R.string.record_storage_starting
@@ -314,6 +356,18 @@ fun UsageRecordScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 placeholder = { Text(stringResource(R.string.search)) },
                                 singleLine = true,
+                                trailingIcon = if (searchQuery.isNotEmpty()) {
+                                    {
+                                        IconButton(onClick = { viewModel.queryText = "" }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = stringResource(R.string.clear_search),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
                             )
                         }
                     }
@@ -345,8 +399,28 @@ fun UsageRecordScreen(
                     ) {
                         EmptyStateCard(
                             title = stringResource(R.string.no_usage_records_found),
-                            subtitle = selectedDateStr,
+                            subtitle = if (hasActiveFilters) {
+                                stringResource(R.string.no_usage_records_filtered_subtitle, selectedDateStr)
+                            } else {
+                                selectedDateStr
+                            },
                             icon = Icons.Default.DateRange,
+                            action = if (hasActiveFilters) {
+                                {
+                                    TextButton(
+                                        onClick = {
+                                            RootPreferences.isHideQueryFlowable.value = false
+                                            RootPreferences.isHideInsertFlowable.value = false
+                                            RootPreferences.isHideDeleteFlowable.value = false
+                                            viewModel.queryText = ""
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.reset_filters))
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                         )
                     }
                 } else {
