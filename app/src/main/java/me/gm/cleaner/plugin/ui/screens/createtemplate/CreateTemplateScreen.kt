@@ -641,7 +641,7 @@ private fun TargetAppPickerDialog(
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                     TextButton(
-                        enabled = allApps != null && visiblePackages.any { it !in draftSelection },
+                        enabled = loadedState != null && visiblePackages.any { it !in draftSelection },
                         onClick = {
                             draftSelection = TargetAppSelection.selectAllVisible(
                                 current = draftSelection,
@@ -653,7 +653,7 @@ private fun TargetAppPickerDialog(
                         Text(stringResource(R.string.select_all_visible))
                     }
                     TextButton(
-                        enabled = allApps != null && visiblePackages.any { it in draftSelection },
+                        enabled = loadedState != null && visiblePackages.any { it in draftSelection },
                         onClick = {
                             draftSelection = TargetAppSelection.clearVisible(
                                 current = draftSelection,
@@ -665,7 +665,7 @@ private fun TargetAppPickerDialog(
                         Text(stringResource(R.string.clear_all))
                     }
                     TextButton(
-                        enabled = allApps != null && visiblePackages.isNotEmpty(),
+                        enabled = loadedState != null && visiblePackages.isNotEmpty(),
                         onClick = {
                             draftSelection = TargetAppSelection.invertVisible(
                                 current = draftSelection,
