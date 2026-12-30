@@ -1,6 +1,24 @@
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
+plugins {
+    id 'com.diffplug.spotless'
+}
+
 ext {
     hiltVersion = '2.59.2'
+}
+
+spotless {
+    // Only format and check Kotlin files modified or added after adopting Spotless,
+    // avoiding mass-reformatting unrelated legacy files.
+    ratchetFrom 'e1175887e73bf07727b43768b196e8da5219cccd'
+    kotlin {
+        target '**/*.kt'
+        targetExclude '**/build/**/*.kt'
+        ktlint('1.8.0').editorConfigOverride([
+            'ktlint_code_style': 'ktlint_official',
+            'ktlint_function_naming_ignore_when_annotated_with': 'Composable',
+        ])
+    }
 }
 
 tasks.register('clean', Delete) {

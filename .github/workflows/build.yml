@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/Re' }}
+  group: ${{ github.event_name == 'pull_request' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || format('{0}-run-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   debug:
@@ -36,8 +36,8 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Test, lint and build Debug APK
-        run: ./gradlew testDebugUnitTest lintDebug assembleDebug --stacktrace
+      - name: Check formatting, test, lint and build Debug APK
+        run: ./gradlew spotlessCheck testDebugUnitTest testReleaseUnitTest lintDebug assembleDebug --stacktrace
 
       - name: Verify modern Xposed packaging
         run: python3 tools/verify_xposed_apk.py app/build/outputs/apk/debug/app-debug.apk
