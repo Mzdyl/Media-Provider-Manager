@@ -16,10 +16,14 @@
 
 package me.gm.cleaner.plugin.xposed
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageInfo
 import android.content.res.Resources
 import android.os.*
+import androidx.core.content.ContextCompat
 import androidx.room.Room
 import me.gm.cleaner.plugin.xposed.util.Reflection
 import me.gm.cleaner.plugin.BuildConfig
@@ -31,6 +35,7 @@ import me.gm.cleaner.plugin.dao.MIGRATION_3_4
 import me.gm.cleaner.plugin.recording.RecordWriter
 import me.gm.cleaner.plugin.recording.RecordBuffer
 import me.gm.cleaner.plugin.recording.RecordPolicy
+import me.gm.cleaner.plugin.util.L
 import me.gm.cleaner.plugin.xposed.hooker.QueryCircuitBreaker
 import me.gm.cleaner.plugin.dao.MediaProviderRecord
 import me.gm.cleaner.plugin.dao.MediaProviderRecordDao
@@ -51,7 +56,11 @@ class ManagerService : IManagerService.Stub() {
         private set
     private val observers = RemoteCallbackList<IMediaChangeObserver>()
     val rootSp by lazy { JsonFileSpImpl(File(context.filesDir, "root")) }
-    val ruleSp by lazy { TemplatesJsonFileSpImpl(File(context.filesDir, "rule")) }
+    private val ruleSpLazy = lazy { TemplatesJsonFileSpImpl(File(context.filesDir, "rule")) }
+    val ruleSp: TemplatesJsonFileSpImpl
+        get() = ruleSpLazy.value
+
+    private var userUnlockedReceiver: BroadcastReceiver? = null
 
     @Volatile
     private var appUid: Int = -1
@@ -111,9 +120,42 @@ class ManagerService : IManagerService.Stub() {
         recordWriter = RecordWriter(database, context.getDatabasePath(MEDIA_PROVIDER_USAGE_RECORD_DATABASE_NAME),
             usageRecordPreference(), ::dispatchMediaChangeInternal)
         queryCircuitBreaker.thresholdPerWindow = queryRateLimitPreference()
+        registerUserUnlockedReceiver(context)
+        ruleSp.triggerReload()
+    }
+
+    private fun registerUserUnlockedReceiver(context: Context) {
+        if (userUnlockedReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
+                    ruleSp.triggerReload()
+                }
+            }
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                IntentFilter(Intent.ACTION_USER_UNLOCKED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            userUnlockedReceiver = receiver
+        }.onFailure { t ->
+            L.e("ManagerService", "Failed to register ACTION_USER_UNLOCKED receiver", t)
+        }
     }
 
     fun close() {
+        userUnlockedReceiver?.let { receiver ->
+            userUnlockedReceiver = null
+            if (::context.isInitialized) {
+                runCatching { context.unregisterReceiver(receiver) }
+            }
+        }
+        if (ruleSpLazy.isInitialized()) {
+            ruleSpLazy.value.close()
+        }
         recordWriter?.close()
         recordWriter = null
         observers.kill()

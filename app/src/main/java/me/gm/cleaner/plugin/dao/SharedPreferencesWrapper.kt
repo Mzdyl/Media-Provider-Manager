@@ -19,6 +19,7 @@ package me.gm.cleaner.plugin.dao
 import android.content.SharedPreferences
 
 open class SharedPreferencesWrapper : SharedPreferences {
+    @Volatile
     protected lateinit var delegate: SharedPreferences
 
     override fun getAll(): Map<String, *> = delegate.all

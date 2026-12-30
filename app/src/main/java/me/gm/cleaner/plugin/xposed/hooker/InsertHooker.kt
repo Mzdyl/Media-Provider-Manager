@@ -81,7 +81,8 @@ class InsertHooker(private val service: ManagerService) : Hooker, MediaProviderH
         val callingPackage = param.callingPackage
         if (callingPackage.isEmpty()) return false
 
-        val filteredTemplates = service.ruleSp.templates.getFilteredTemplates("insert", callingPackage)
+        val templates = service.ruleSp.templates
+        val filteredTemplates = templates.getFilteredTemplates("insert", callingPackage)
         val recordingEnabled = service.recordingEnabled
         if (filteredTemplates.isEmpty() && !recordingEnabled) return false
 
@@ -108,7 +109,7 @@ class InsertHooker(private val service: ManagerService) : Hooker, MediaProviderH
 
         /** INTERCEPT */
         val shouldIntercept = if (filteredTemplates.isNotEmpty()) {
-            service.ruleSp.templates.shouldIntercept(
+            templates.shouldIntercept(
                 filteredTemplates,
                 data,
                 mimeType,
