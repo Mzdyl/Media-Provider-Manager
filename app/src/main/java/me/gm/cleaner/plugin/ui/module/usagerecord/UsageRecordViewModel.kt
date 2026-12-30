@@ -26,6 +26,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -271,6 +272,8 @@ internal class UsageRecordPipeline(
             }
         }
 
+    private var lastLoadedParams: UsageRecordQueryParams? = null
+
     private val loadJob: Job = scope.launch {
         combine(
             isHideQueryFlow,
@@ -289,14 +292,31 @@ internal class UsageRecordPipeline(
                 refreshToken = refreshToken,
             )
         }.collectLatest { request ->
-            _recordsFlow.update { current ->
-                when (current) {
-                    is UsageRecordState.Loading -> UsageRecordState.Loading
-                    is UsageRecordState.Done -> current.copy(isRefreshing = true)
+            val paramsChanged = lastLoadedParams != null && lastLoadedParams != request.params
+            if (paramsChanged) {
+                _recordsFlow.value = UsageRecordState.Loading
+            } else {
+                _recordsFlow.update { current ->
+                    when (current) {
+                        is UsageRecordState.Loading -> UsageRecordState.Loading
+                        is UsageRecordState.Done -> current.copy(isRefreshing = true)
+                    }
                 }
             }
-            val records = loadRecords(request.params)
-            _recordsFlow.value = UsageRecordState.Done(records, isRefreshing = false)
+            try {
+                val records = loadRecords(request.params)
+                lastLoadedParams = request.params
+                _recordsFlow.value = UsageRecordState.Done(records, isRefreshing = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                _recordsFlow.update { current ->
+                    when (current) {
+                        is UsageRecordState.Loading -> UsageRecordState.Done(emptyList(), isRefreshing = false)
+                        is UsageRecordState.Done -> current.copy(isRefreshing = false)
+                    }
+                }
+            }
         }
     }
 
