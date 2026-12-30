@@ -22,6 +22,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import me.gm.cleaner.plugin.data.github.ReadmeFallbackProvider
 import me.gm.cleaner.plugin.data.github.ReadmeService
 import javax.inject.Singleton
 
@@ -32,4 +33,15 @@ class NetworkModule {
     @Singleton
     @Provides
     fun provideReadmeService(@ApplicationContext context: Context) = ReadmeService.create(context)
+
+    @Singleton
+    @Provides
+    fun provideReadmeFallbackProvider(
+        @ApplicationContext context: Context,
+    ): ReadmeFallbackProvider {
+        val assets = context.applicationContext.assets
+        return ReadmeFallbackProvider { assetName ->
+            assets.open(assetName).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }
+    }
 }
