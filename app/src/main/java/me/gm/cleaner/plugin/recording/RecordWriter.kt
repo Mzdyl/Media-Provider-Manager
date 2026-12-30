@@ -39,7 +39,7 @@ class RecordWriter(
         if (!enabled) return
         synchronized(buffer) {
             if (!buffer.offer(record, ticket)) return
-            if (!closed) scheduler.schedule(buffer.hasPending(), buffer.hasPriorityPending() || buffer.hasBacklog())
+            if (!closed) scheduler.schedule(buffer.hasPending(), buffer.shouldFlushFast())
         }
     }
 
@@ -75,7 +75,7 @@ class RecordWriter(
                 L.e("Record batch dropped", failure)
             }
             synchronized(buffer) {
-                if (!closed) scheduler.schedule(buffer.hasPending(), buffer.hasPriorityPending() || buffer.hasBacklog())
+                if (!closed) scheduler.schedule(buffer.hasPending(), buffer.shouldFlushFast())
             }
         }
     }

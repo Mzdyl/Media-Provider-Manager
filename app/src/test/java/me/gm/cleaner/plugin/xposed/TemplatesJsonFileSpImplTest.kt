@@ -616,4 +616,34 @@ class TemplatesJsonFileSpImplTest {
             override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
         }
     }
+
+    @Test
+    fun fileNotFoundWhileLockedDoesNotPoisonCacheAndLoadsAfterUnlock() {
+        var unlocked = false
+        val ruleJson = "[{\"template_name\":\"Block\",\"hook_operation\":[\"query\"],\"apply_to_app\":[\"com.example\"],\"permitted_media_types\":[1],\"filter_path\":null}]"
+        val storage = object : JsonFileSpImpl.FileStorage {
+            override fun readText(): String {
+                if (!unlocked) throw java.io.FileNotFoundException("CE storage locked")
+                return ruleJson
+            }
+            override fun writeText(content: String) = Unit
+        }
+        val executor = ManualScheduledExecutorService()
+        val sp = TemplatesJsonFileSpImpl(
+            src = File("rule"),
+            storage = storage,
+            executor = executor,
+            ownsExecutor = false,
+            autoStart = true,
+            isStorageUnlocked = { unlocked },
+        )
+        executor.runNextPending()
+        assertTrue(sp.templates.values.isEmpty())
+
+        unlocked = true
+        sp.triggerReload()
+        executor.runNextPending()
+        assertEquals(1, sp.templates.values.size)
+        assertEquals("Block", sp.templates.values.first().templateName)
+    }
 }

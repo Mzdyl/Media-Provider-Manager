@@ -21,14 +21,14 @@ class RecordWriterSchedulingTest {
 
         fun offer(record: MediaProviderRecord, ticket: RecordBuffer.Ticket? = null) {
             if (buffer.offer(record, ticket)) {
-                scheduler.schedule(buffer.hasPending(), buffer.hasPriorityPending())
+                scheduler.schedule(buffer.hasPending(), buffer.shouldFlushFast())
             }
         }
 
         fun simulateFlush(): List<MediaProviderRecord> {
             scheduler.onRunStart()
             val batch = buffer.drain()
-            scheduler.schedule(buffer.hasPending(), buffer.hasPriorityPending())
+            scheduler.schedule(buffer.hasPending(), buffer.shouldFlushFast())
             return batch
         }
     }
@@ -198,13 +198,14 @@ class RecordWriterSchedulingTest {
     @Test
     fun counterOnlyBacklogSwitchesToFastFlushDelay() {
         val harness = FakeSchedulerHarness()
-        val offerAll = {
-            repeat(RecordPolicy.WRITE_BATCH) { i ->
-                val ticket = harness.buffer.query("pkg.$i", 1, true, 1_000_000L + i)
-                harness.offer(queryCounterOnly(1_000_000L + i).copy(packageName = "pkg.$i"), ticket)
-            }
+        repeat(RecordPolicy.WRITE_BATCH) { i ->
+            val pkg = "pkg.$i"
+            val rec = queryCounterOnly(1_000_000L + i).copy(
+                packageName = pkg,
+                aggregateKey = "k:$i",
+            )
+            harness.offer(rec)
         }
-        offerAll()
         assertTrue(harness.buffer.hasBacklog())
         assertEquals(RecordWriter.FAST_FLUSH_DELAY_MS, harness.scheduler.scheduledDelayMs)
     }
