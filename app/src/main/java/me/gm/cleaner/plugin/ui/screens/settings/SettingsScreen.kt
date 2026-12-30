@@ -16,9 +16,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.filled.Rule
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,16 +48,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.R
+import me.gm.cleaner.plugin.model.ModuleActivationState
+import me.gm.cleaner.plugin.model.ModuleDiagnosticsUiState
 import me.gm.cleaner.plugin.model.Templates
 import me.gm.cleaner.plugin.ui.components.PreferenceGroup
 import me.gm.cleaner.plugin.ui.components.SectionHeader
+import me.gm.cleaner.plugin.ui.components.StatusBadge
+import me.gm.cleaner.plugin.ui.components.StatusBadgeTone
 import me.gm.cleaner.plugin.ui.components.TopLevelTopBar
 import org.json.JSONObject
 
 @Composable
 fun SettingsScreen(
     rootSpJson: String?,
+    diagnosticsState: ModuleDiagnosticsUiState,
     onOpenDrawer: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
     onTemplatesClick: () -> Unit,
     onBackup: () -> Unit,
     onRootSettingsChange: (String) -> Unit,
@@ -62,6 +71,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isBinderConnected = diagnosticsState.mediaProviderConnected
     val prefs = remember(rootSpJson) {
         runCatching { JSONObject(rootSpJson ?: "{}") }.getOrDefault(JSONObject())
     }
@@ -101,16 +111,28 @@ fun SettingsScreen(
                         title = stringResource(R.string.global_header),
                     )
                     PreferenceGroup {
-                        SettingsInfoItem(
+                        DownloadProviderStatusItem(
                             title = stringResource(R.string.reject_nonstandard_dir_title),
                             summary = stringResource(R.string.reject_nonstandard_dir_summary),
-                            icon = Icons.Default.Settings,
+                            state = diagnosticsState.downloadProviderState,
+                            moduleVersion = diagnosticsState.downloadProviderVersion,
+                            onClick = onOpenDiagnostics,
                         )
+                        if (!isBinderConnected) {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            SettingsNavItem(
+                                title = stringResource(R.string.scope_diagnostics),
+                                summary = stringResource(R.string.settings_disconnected_notice),
+                                icon = Icons.Default.WarningAmber,
+                                onClick = onOpenDiagnostics,
+                            )
+                        }
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsSwitchItem(
                             title = stringResource(R.string.usage_record_title),
                             summary = stringResource(R.string.usage_record_summary),
                             checked = usageRecord,
+                            enabled = isBinderConnected,
                             icon = Icons.Default.Tune,
                             onCheckedChange = { newValue ->
                                 usageRecord = newValue
@@ -125,6 +147,7 @@ fun SettingsScreen(
                             title = stringResource(R.string.query_rate_limit_title),
                             summary = stringResource(R.string.query_rate_limit_summary),
                             checked = queryRateLimit > 0,
+                            enabled = isBinderConnected,
                             icon = Icons.Default.Tune,
                             onCheckedChange = { enabled ->
                                 persistQueryRateLimit(if (enabled) QUERY_RATE_LIMIT_DEFAULT else 0)
@@ -136,6 +159,7 @@ fun SettingsScreen(
                                 title = stringResource(R.string.query_rate_limit_value_title),
                                 summary = stringResource(R.string.query_rate_limit_value_summary),
                                 value = stringResource(R.string.query_rate_limit_value, queryRateLimit),
+                                enabled = isBinderConnected,
                                 onClick = { rateLimitDialog = true },
                             )
                         }
@@ -259,35 +283,65 @@ private fun QueryRateLimitDialog(
 }
 
 @Composable
-private fun SettingsInfoItem(
+private fun DownloadProviderStatusItem(
     title: String,
     summary: String,
-    icon: ImageVector,
+    state: ModuleActivationState,
+    moduleVersion: Int,
+    onClick: () -> Unit,
 ) {
-    Row(
+    val badgeText = when (state) {
+        ModuleActivationState.Active -> stringResource(R.string.settings_download_hook_active, moduleVersion)
+        ModuleActivationState.ScopeRestartRequired -> stringResource(R.string.settings_download_hook_restart)
+        ModuleActivationState.NotActive -> stringResource(R.string.settings_download_hook_inactive)
+    }
+    val badgeIcon = when (state) {
+        ModuleActivationState.Active -> Icons.Default.CheckCircle
+        ModuleActivationState.ScopeRestartRequired -> Icons.Default.Info
+        ModuleActivationState.NotActive -> Icons.Default.WarningAmber
+    }
+    val badgeTone = when (state) {
+        ModuleActivationState.Active -> StatusBadgeTone.Positive
+        ModuleActivationState.ScopeRestartRequired -> StatusBadgeTone.Warning
+        ModuleActivationState.NotActive -> StatusBadgeTone.Negative
+    }
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(end = 12.dp),
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Default.Settings,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 12.dp),
             )
-            Text(
-                text = summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        StatusBadge(
+            text = badgeText,
+            icon = badgeIcon,
+            tone = badgeTone,
+        )
     }
 }
 
@@ -296,17 +350,26 @@ private fun SettingsValueItem(
     title: String,
     summary: String,
     value: String,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                },
+            )
             Text(
                 text = summary,
                 style = MaterialTheme.typography.bodyMedium,
@@ -317,7 +380,11 @@ private fun SettingsValueItem(
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            },
         )
     }
 }

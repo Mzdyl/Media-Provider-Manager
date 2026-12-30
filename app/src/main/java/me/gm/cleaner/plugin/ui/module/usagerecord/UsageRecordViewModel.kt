@@ -31,8 +31,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.gm.cleaner.plugin.BuildConfig
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_DELETE
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_INSERT
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_QUERY
@@ -40,7 +42,10 @@ import me.gm.cleaner.plugin.dao.MediaProviderRecord
 import me.gm.cleaner.plugin.dao.RootPreferences
 import me.gm.cleaner.plugin.ktx.getValue
 import me.gm.cleaner.plugin.ktx.setValue
+import me.gm.cleaner.plugin.model.ModuleActivationState
+import me.gm.cleaner.plugin.model.ScopeTargetResolver
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
+import me.gm.cleaner.plugin.util.ModuleActivationStore
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneId
@@ -74,6 +79,7 @@ class UsageRecordViewModel(
         combine(_recordsFlow, _isSearchingFlow, _queryTextFlow) { source, isSearching, queryText ->
             when (source) {
                 is UsageRecordState.Loading -> UsageRecordState.Loading
+                is UsageRecordState.Disconnected -> source
                 is UsageRecordState.Done -> withContext(Dispatchers.Default) {
                     var sequence = source.list.asSequence()
                     if (isSearching) {
@@ -134,12 +140,27 @@ class UsageRecordViewModel(
         start: Long, end: Long,
         isHideQuery: Boolean, isHideInsert: Boolean, isHideDelete: Boolean
     ): UsageRecordState = withContext(Dispatchers.IO) {
+        val packageManager = getApplication<Application>().packageManager
+        if (!binderViewModel.pingBinder()) {
+            _storageState.value = STORAGE_STATE_DISCONNECTED
+            _droppedCount.value = 0L
+            val activationState = ModuleActivationState.resolve(
+                frameworkConnected = ModuleActivationStore.frameworkConnected.value,
+                providerConnected = false,
+                providerVersion = 0,
+                installedVersion = BuildConfig.VERSION_CODE,
+            )
+            val detectedPackage = ScopeTargetResolver.resolvePrimaryMediaProvider(packageManager)
+            return@withContext UsageRecordState.Disconnected(
+                activationState = activationState,
+                mediaProviderPackage = detectedPackage,
+            )
+        }
         val statusJson = runCatching {
             JSONObject(binderViewModel.recordStorageStatus())
         }.getOrNull()
         _storageState.value = statusJson?.optString("state", "error") ?: "error"
         _droppedCount.value = statusJson?.optLong("dropped", 0L) ?: 0L
-        val packageManager = getApplication<Application>().packageManager
         val operations = mutableListOf<Int>()
         if (!isHideQuery) {
             operations += OP_QUERY
@@ -214,6 +235,20 @@ class UsageRecordViewModel(
         }
     }
 
+    private var connectionObserverJob = viewModelScope.launch {
+        binderViewModel.connectionGeneration.drop(1).collect {
+            reload()
+        }
+    }
+
+    private var frameworkObserverJob = viewModelScope.launch {
+        ModuleActivationStore.frameworkConnected.drop(1).collect {
+            if (_recordsFlow.value is UsageRecordState.Disconnected) {
+                reload()
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         synchronized(packageInfoCache) {
@@ -221,9 +256,13 @@ class UsageRecordViewModel(
         }
         reloadJob?.cancel()
         filterPreferencesJob.cancel()
+        connectionObserverJob.cancel()
+        frameworkObserverJob.cancel()
     }
 
     companion object {
+        const val STORAGE_STATE_DISCONNECTED = "disconnected"
+
         fun provideFactory(
             application: Application, binderViewModel: BinderViewModel
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
@@ -244,5 +283,9 @@ private data class UsageRecordQueryParams(
 
 sealed class UsageRecordState {
     data object Loading : UsageRecordState()
+    data class Disconnected(
+        val activationState: ModuleActivationState,
+        val mediaProviderPackage: String,
+    ) : UsageRecordState()
     data class Done(val list: List<MediaProviderRecord>) : UsageRecordState()
 }

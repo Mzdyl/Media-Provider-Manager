@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -79,6 +80,7 @@ import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_INSERT
 import me.gm.cleaner.plugin.dao.MediaProviderOperation.Companion.OP_QUERY
 import me.gm.cleaner.plugin.dao.MediaProviderRecord
 import me.gm.cleaner.plugin.dao.RootPreferences
+import me.gm.cleaner.plugin.model.ModuleActivationState
 import me.gm.cleaner.plugin.ui.components.AppIcon
 import me.gm.cleaner.plugin.ui.components.EmptyStateCard
 import me.gm.cleaner.plugin.ui.components.TopLevelTopBar
@@ -94,6 +96,7 @@ import java.time.format.FormatStyle
 fun UsageRecordScreen(
     binderViewModel: BinderViewModel,
     onOpenDrawer: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -263,6 +266,7 @@ fun UsageRecordScreen(
                             HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.menu_clear)) },
+                                enabled = recordsState !is UsageRecordState.Disconnected,
                                 onClick = {
                                     showClearConfirmation = true
                                     showFilterMenu = false
@@ -277,44 +281,46 @@ fun UsageRecordScreen(
                         }
                     },
                 )
-                Surface {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = selectedDateStr,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(stringResource(R.string.record_policy_summary), style = MaterialTheme.typography.bodySmall)
-                        val statusMessage = when (storageState) {
-                            "starting" -> R.string.record_storage_starting
-                            "maintenance" -> R.string.record_storage_maintenance
-                            "low_space" -> R.string.record_storage_low_space
-                            "reader_busy" -> R.string.record_storage_busy
-                            "reusable_space" -> R.string.record_storage_reusable
-                            "error" -> R.string.record_storage_error
-                            else -> null
-                        }
-                        statusMessage?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
-                        if (droppedCount > 0L) {
+                if (recordsState !is UsageRecordState.Disconnected) {
+                    Surface {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             Text(
-                                text = stringResource(R.string.record_storage_dropped, droppedCount),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = selectedDateStr,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
                             )
-                        }
-                        AnimatedVisibility(visible = isSearching) {
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = { viewModel.queryText = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                placeholder = { Text(stringResource(R.string.search)) },
-                                singleLine = true,
-                            )
+                            Text(stringResource(R.string.record_policy_summary), style = MaterialTheme.typography.bodySmall)
+                            val statusMessage = when (storageState) {
+                                "starting" -> R.string.record_storage_starting
+                                "maintenance" -> R.string.record_storage_maintenance
+                                "low_space" -> R.string.record_storage_low_space
+                                "reader_busy" -> R.string.record_storage_busy
+                                "reusable_space" -> R.string.record_storage_reusable
+                                "error" -> R.string.record_storage_error
+                                else -> null
+                            }
+                            statusMessage?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
+                            if (droppedCount > 0L) {
+                                Text(
+                                    text = stringResource(R.string.record_storage_dropped, droppedCount),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            AnimatedVisibility(visible = isSearching) {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { viewModel.queryText = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    placeholder = { Text(stringResource(R.string.search)) },
+                                    singleLine = true,
+                                )
+                            }
                         }
                     }
                 }
@@ -331,6 +337,56 @@ fun UsageRecordScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator()
+                }
+            }
+
+            is UsageRecordState.Disconnected -> {
+                val isRestartRequired =
+                    state.activationState == ModuleActivationState.ScopeRestartRequired
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(paddingValues)
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EmptyStateCard(
+                        title = stringResource(
+                            if (isRestartRequired) {
+                                R.string.active_pending_scope_restart
+                            } else {
+                                R.string.not_active
+                            }
+                        ),
+                        subtitle = stringResource(
+                            if (isRestartRequired) {
+                                R.string.usage_record_scope_restart_desc
+                            } else {
+                                R.string.usage_record_not_active_desc
+                            },
+                            state.mediaProviderPackage,
+                        ),
+                        icon = Icons.Default.DateRange,
+                        action = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = onOpenDiagnostics) {
+                                    Text(text = stringResource(R.string.scope_diagnostics))
+                                }
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                binderViewModel.refreshBinder()
+                                            }
+                                            viewModel.reload()
+                                        }
+                                    },
+                                ) {
+                                    Text(text = stringResource(R.string.retry))
+                                }
+                            }
+                        },
+                    )
                 }
             }
 

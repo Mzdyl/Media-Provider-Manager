@@ -149,4 +149,46 @@
     <string name="record_no_details">僅記錄呼叫資訊，未採集明細。</string>
     <string name="record_sample_time">明細採樣於 %1$s</string>
     <string name="record_details_truncated">明細限制為 16 項 / 8 KiB；長路徑可能縮短，已停用複製。</string>
+
+    <!-- Scope Diagnostics -->
+    <string name="scope_diagnostics">作用域診斷</string>
+    <string name="open_diagnostics">檢視診斷</string>
+    <string name="diagnostics_banner_not_active_title">模組未啟用</string>
+    <string name="diagnostics_banner_not_active_desc">MediaProvider 掛鉤未生效，點選檢視作用域檢查清單。</string>
+    <string name="diagnostics_banner_restart_title">需要重新啟動作用域程序</string>
+    <string name="diagnostics_banner_restart_desc">框架已連線，等待 %1$s 載入 v%2$d。</string>
+    <string name="diagnostics_banner_download_inactive_title">DownloadProvider 掛鉤未生效</string>
+    <string name="diagnostics_banner_download_restart_title">需要重新啟動 DownloadProvider</string>
+    <string name="diagnostics_banner_download_desc">MediaProvider 已啟用，但尚未驗證非標準目錄攔截。</string>
+    <string name="diagnostics_framework_section">框架狀態</string>
+    <string name="diagnostics_framework_connected">已連線 Xposed API 102 框架</string>
+    <string name="diagnostics_framework_disconnected">未偵測到 Xposed API 102 框架</string>
+    <string name="diagnostics_installed_version">目前安裝版本：v%1$d</string>
+    <string name="diagnostics_polling_active">正在等待目標程序重新啟動（前景自動重新整理中）…</string>
+    <string name="diagnostics_providers_section">必要作用域</string>
+    <string name="diagnostics_providers_supporting">請在 Xposed 管理器中勾選以下精確的系統套件名稱，隨後重新啟動對應程序或重新開機。</string>
+    <string name="diagnostics_media_provider_label">MediaProvider（過濾規則與使用記錄）</string>
+    <string name="diagnostics_download_provider_label">DownloadProvider（非標準目錄攔截）</string>
+    <string name="diagnostics_copy_package">複製套件名稱</string>
+    <string name="diagnostics_hook_version">執行中的掛鉤：v%1$d</string>
+    <string name="diagnostics_version_mismatch">目前執行 v%1$d，預期 v%2$d。請重新啟動該程序以載入新版本。</string>
+    <string name="diagnostics_scope_selected">已在 Xposed 作用域中勾選</string>
+    <string name="diagnostics_scope_not_selected">未在 Xposed 作用域中勾選</string>
+    <string name="diagnostics_additional_variants">其他已安裝的 MediaProvider 套件：%1$s</string>
+    <string name="diagnostics_provider_not_installed">此裝置上未偵測到該系統套件</string>
+    <string name="diagnostics_download_independent_note">與 MediaProvider 獨立偵測。即使未勾選 DownloadProvider，媒體過濾規則仍可正常運作。</string>
+    <string name="diagnostics_request_scope">向 Xposed 請求作用域</string>
+    <string name="diagnostics_request_scope_single">請求作用域</string>
+    <string name="diagnostics_scope_request_approved">已核准作用域：%1$s。請重新啟動對應程序以生效。</string>
+    <string name="diagnostics_scope_request_failed">作用域請求失敗：%1$s</string>
+    <string name="diagnostics_steps_section">啟用步驟</string>
+    <string name="diagnostics_steps_body">1. 在 Xposed API 102 管理器（如 LSPosed）中啟用 Media Provider Manager。\n2. 在模組作用域中勾選上方偵測到的 MediaProvider 套件名稱以及 com.android.providers.downloads。\n3. 重新啟動對應系統程序或重新開機，返回此頁面驗證狀態。</string>
+    <string name="app_list_not_active_desc">請在 Xposed 管理器中啟用模組，在作用域中勾選 %1$s 並重新啟動該程序。</string>
+    <string name="app_list_scope_restart_desc">Xposed 框架已連線，但 %1$s 尚未執行目前版本的模組。請確認作用域勾選並重新啟動該程序。</string>
+    <string name="usage_record_not_active_desc">模組未連線到 %1$s。在啟用模組並重新啟動該程序前，過濾規則與使用記錄均未生效。</string>
+    <string name="usage_record_scope_restart_desc">Xposed 框架已連線，但 %1$s 尚未載入目前版本的模組。請重新啟動該程序以啟用過濾與使用記錄。</string>
+    <string name="settings_disconnected_notice">模組服務未連線。請先連線 MediaProvider 後再修改全域設定。</string>
+    <string name="settings_download_hook_active">掛鉤已生效（v%1$d）</string>
+    <string name="settings_download_hook_restart">需重新啟動 DownloadProvider</string>
+    <string name="settings_download_hook_inactive">掛鉤未生效</string>
 </resources>

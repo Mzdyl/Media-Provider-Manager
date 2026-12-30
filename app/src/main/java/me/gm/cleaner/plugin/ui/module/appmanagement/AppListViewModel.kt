@@ -31,12 +31,16 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.gm.cleaner.plugin.BuildConfig
 import me.gm.cleaner.plugin.dao.RootPreferences
 import me.gm.cleaner.plugin.dao.RootPreferences.SORT_BY_APP_NAME
 import me.gm.cleaner.plugin.dao.RootPreferences.SORT_BY_UPDATE_TIME
 import me.gm.cleaner.plugin.ktx.getValue
 import me.gm.cleaner.plugin.ktx.setValue
+import me.gm.cleaner.plugin.model.ModuleActivationState
+import me.gm.cleaner.plugin.model.ScopeTargetResolver
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
+import me.gm.cleaner.plugin.util.ModuleActivationStore
 import me.gm.cleaner.plugin.util.collatorComparator
 
 class AppListViewModel(
@@ -86,7 +90,7 @@ class AppListViewModel(
                 is AppListState.Done -> AppListState.Done(
                     transformList(apps.list, filters)
                 )
-                AppListState.Inactive -> AppListState.Inactive
+                is AppListState.Inactive -> apps
             }
         }
 
@@ -122,7 +126,7 @@ class AppListViewModel(
     private fun currentVisibleList(): List<AppListModel>? = when (val state = _appsFlow.value) {
         is AppListState.Done -> state.list
         is AppListState.Loading -> state.list
-        AppListState.Inactive -> null
+        is AppListState.Inactive -> null
     }
 
     fun load(
@@ -137,7 +141,22 @@ class AppListViewModel(
             _appsFlow.value = AppListState.Loading(0, currentVisibleList())
             val active = withContext(Dispatchers.IO) { binderViewModel.pingBinder() }
             if (!active) {
-                _appsFlow.value = AppListState.Inactive
+                val (activationState, mediaProviderPackage) = withContext(Dispatchers.IO) {
+                    val state = ModuleActivationState.resolve(
+                        frameworkConnected = ModuleActivationStore.frameworkConnected.value,
+                        providerConnected = false,
+                        providerVersion = 0,
+                        installedVersion = BuildConfig.VERSION_CODE,
+                    )
+                    val detectedPackage = ScopeTargetResolver.resolvePrimaryMediaProvider(
+                        getApplication<Application>().packageManager,
+                    )
+                    state to detectedPackage
+                }
+                _appsFlow.value = AppListState.Inactive(
+                    activationState = activationState,
+                    mediaProviderPackage = mediaProviderPackage,
+                )
                 return@launch
             }
             val list = AppListLoader().load(
@@ -160,6 +179,13 @@ class AppListViewModel(
         viewModelScope.launch {
             binderViewModel.connectionGeneration.drop(1).collect {
                 load()
+            }
+        }
+        viewModelScope.launch {
+            ModuleActivationStore.frameworkConnected.drop(1).collect {
+                if (_appsFlow.value is AppListState.Inactive) {
+                    load()
+                }
             }
         }
     }
@@ -192,5 +218,8 @@ sealed class AppListState {
 
     data class Done(val list: List<AppListModel>) : AppListState()
 
-    data object Inactive : AppListState()
+    data class Inactive(
+        val activationState: ModuleActivationState,
+        val mediaProviderPackage: String,
+    ) : AppListState()
 }

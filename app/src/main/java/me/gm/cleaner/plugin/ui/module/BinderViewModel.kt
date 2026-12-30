@@ -18,6 +18,7 @@ package me.gm.cleaner.plugin.ui.module
 
 import android.content.Context
 import android.content.pm.PackageInfo
+import android.net.Uri
 import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.Process
@@ -44,6 +45,8 @@ import me.gm.cleaner.plugin.model.SpIdentifiers.ROOT_PREFERENCES
 import me.gm.cleaner.plugin.model.SpIdentifiers.TEMPLATE_PREFERENCES
 import me.gm.cleaner.plugin.model.Template
 import me.gm.cleaner.plugin.model.Templates
+import me.gm.cleaner.plugin.xposed.hooker.DownloadProbeContract
+import me.gm.cleaner.plugin.xposed.hooker.DownloadProviderProbeResult
 import javax.inject.Inject
 
 @HiltViewModel
@@ -237,6 +240,37 @@ class BinderViewModel @Inject constructor(
 
     val moduleVersion: Int
         get() = serviceCall("getModuleVersion") { moduleVersion } ?: 0
+
+    fun probeDownloadProvider(): DownloadProviderProbeResult {
+        val probeUris = listOf(
+            DownloadProbeContract.PROBE_URI,
+            DownloadProbeContract.FALLBACK_PROBE_URI,
+        )
+        for (uriString in probeUris) {
+            val bundle = runCatching {
+                context.contentResolver.call(
+                    Uri.parse(uriString),
+                    DownloadProbeContract.METHOD_HEALTH_PROBE,
+                    null,
+                    null,
+                )
+            }.onFailure { e ->
+                Log.d(tag, "probeDownloadProvider($uriString) failed: ${e.message}")
+            }.getOrNull() ?: continue
+
+            val result = DownloadProbeContract.parseResult(
+                active = bundle.getBoolean(DownloadProbeContract.EXTRA_ACTIVE, false),
+                moduleVersion = bundle.getInt(DownloadProbeContract.EXTRA_MODULE_VERSION, 0),
+                xposedApiVersion = bundle.getInt(DownloadProbeContract.EXTRA_XPOSED_API_VERSION, 0),
+                expectedApiVersion = BuildConfig.XPOSED_API_VERSION,
+                packageName = bundle.getString(DownloadProbeContract.EXTRA_PACKAGE_NAME),
+            )
+            if (result.connected) {
+                return result
+            }
+        }
+        return DownloadProviderProbeResult.DISCONNECTED
+    }
 
     fun getInstalledPackages(flags: Int): List<PackageInfo> =
         serviceCall("getInstalledPackages") {

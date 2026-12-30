@@ -149,4 +149,46 @@
     <string name="record_no_details">仅记录调用信息，未采集明细。</string>
     <string name="record_sample_time">明细采样于 %1$s</string>
     <string name="record_details_truncated">明细限制为 16 项 / 8 KiB；长路径可能缩短，已禁用复制。</string>
+
+    <!-- Scope Diagnostics -->
+    <string name="scope_diagnostics">作用域诊断</string>
+    <string name="open_diagnostics">查看诊断</string>
+    <string name="diagnostics_banner_not_active_title">模块未激活</string>
+    <string name="diagnostics_banner_not_active_desc">MediaProvider 钩子未生效，点击查看作用域检查清单。</string>
+    <string name="diagnostics_banner_restart_title">需要重启作用域进程</string>
+    <string name="diagnostics_banner_restart_desc">框架已连接，等待 %1$s 加载 v%2$d。</string>
+    <string name="diagnostics_banner_download_inactive_title">DownloadProvider 钩子未生效</string>
+    <string name="diagnostics_banner_download_restart_title">需要重启 DownloadProvider</string>
+    <string name="diagnostics_banner_download_desc">MediaProvider 已激活，但尚未验证非标准目录拦截。</string>
+    <string name="diagnostics_framework_section">框架状态</string>
+    <string name="diagnostics_framework_connected">已连接 Xposed API 102 框架</string>
+    <string name="diagnostics_framework_disconnected">未检测到 Xposed API 102 框架</string>
+    <string name="diagnostics_installed_version">当前安装版本：v%1$d</string>
+    <string name="diagnostics_polling_active">正在等待目标进程重启（前台自动刷新中）…</string>
+    <string name="diagnostics_providers_section">必需作用域</string>
+    <string name="diagnostics_providers_supporting">请在 Xposed 管理器中勾选以下精确的系统包名，随后重启对应进程或重启设备。</string>
+    <string name="diagnostics_media_provider_label">MediaProvider（过滤规则与使用记录）</string>
+    <string name="diagnostics_download_provider_label">DownloadProvider（非标准目录拦截）</string>
+    <string name="diagnostics_copy_package">复制包名</string>
+    <string name="diagnostics_hook_version">运行中的钩子：v%1$d</string>
+    <string name="diagnostics_version_mismatch">当前运行 v%1$d，期望 v%2$d。请重启该进程以加载新版本。</string>
+    <string name="diagnostics_scope_selected">已在 Xposed 作用域中勾选</string>
+    <string name="diagnostics_scope_not_selected">未在 Xposed 作用域中勾选</string>
+    <string name="diagnostics_additional_variants">其他已安装的 MediaProvider 包：%1$s</string>
+    <string name="diagnostics_provider_not_installed">此设备上未检测到该系统包</string>
+    <string name="diagnostics_download_independent_note">与 MediaProvider 独立检测。即使未勾选 DownloadProvider，媒体过滤规则仍可正常工作。</string>
+    <string name="diagnostics_request_scope">向 Xposed 请求作用域</string>
+    <string name="diagnostics_request_scope_single">请求作用域</string>
+    <string name="diagnostics_scope_request_approved">已批准作用域：%1$s。请重启对应进程以生效。</string>
+    <string name="diagnostics_scope_request_failed">作用域请求失败：%1$s</string>
+    <string name="diagnostics_steps_section">激活步骤</string>
+    <string name="diagnostics_steps_body">1. 在 Xposed API 102 管理器（如 LSPosed）中启用 Media Provider Manager。\n2. 在模块作用域中勾选上方检测到的 MediaProvider 包名以及 com.android.providers.downloads。\n3. 重启对应系统进程或重启设备，返回此页面验证状态。</string>
+    <string name="app_list_not_active_desc">请在 Xposed 管理器中启用模块，在作用域中勾选 %1$s 并重启该进程。</string>
+    <string name="app_list_scope_restart_desc">Xposed 框架已连接，但 %1$s 尚未运行当前版本的模块。请确认作用域勾选并重启该进程。</string>
+    <string name="usage_record_not_active_desc">模块未连接到 %1$s。在启用模块并重启该进程前，过滤规则与使用记录均未生效。</string>
+    <string name="usage_record_scope_restart_desc">Xposed 框架已连接，但 %1$s 尚未加载当前版本的模块。请重启该进程以启用过滤与使用记录。</string>
+    <string name="settings_disconnected_notice">模块服务未连接。请先连接 MediaProvider 后再修改全局设置。</string>
+    <string name="settings_download_hook_active">钩子已生效（v%1$d）</string>
+    <string name="settings_download_hook_restart">需重启 DownloadProvider</string>
+    <string name="settings_download_hook_inactive">钩子未生效</string>
 </resources>

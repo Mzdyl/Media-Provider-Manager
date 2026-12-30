@@ -160,4 +160,46 @@
     <string name="record_no_details">Call metadata only; details were not collected.</string>
     <string name="record_sample_time">Sample taken at %1$s</string>
     <string name="record_details_truncated">Details limited to 16 items / 8 KiB; long paths may be shortened and cannot be copied.</string>
+
+    <!-- Scope Diagnostics -->
+    <string name="scope_diagnostics">Scope diagnostics</string>
+    <string name="open_diagnostics">Diagnostics</string>
+    <string name="diagnostics_banner_not_active_title">Module not active</string>
+    <string name="diagnostics_banner_not_active_desc">MediaProvider hook is not active. Tap to view scope checklist.</string>
+    <string name="diagnostics_banner_restart_title">Restart scoped providers</string>
+    <string name="diagnostics_banner_restart_desc">Framework connected, waiting for %1$s to load v%2$d.</string>
+    <string name="diagnostics_banner_download_inactive_title">DownloadProvider hook inactive</string>
+    <string name="diagnostics_banner_download_restart_title">Restart DownloadProvider</string>
+    <string name="diagnostics_banner_download_desc">MediaProvider is active, but non-standard directory rejection is not verified yet.</string>
+    <string name="diagnostics_framework_section">FRAMEWORK</string>
+    <string name="diagnostics_framework_connected">Xposed API 102 framework connected</string>
+    <string name="diagnostics_framework_disconnected">Xposed API 102 framework not detected</string>
+    <string name="diagnostics_installed_version">Installed module: v%1$d</string>
+    <string name="diagnostics_polling_active">Waiting for provider restart (auto-refreshing while in foreground)…</string>
+    <string name="diagnostics_providers_section">REQUIRED SCOPES</string>
+    <string name="diagnostics_providers_supporting">Select these exact system packages in your Xposed manager, then restart them or reboot.</string>
+    <string name="diagnostics_media_provider_label">MediaProvider (rules &amp; usage records)</string>
+    <string name="diagnostics_download_provider_label">DownloadProvider (non-standard directory rejection)</string>
+    <string name="diagnostics_copy_package">Copy package name</string>
+    <string name="diagnostics_hook_version">Running hook: v%1$d</string>
+    <string name="diagnostics_version_mismatch">Running v%1$d, expected v%2$d. Restart this provider to load the updated module.</string>
+    <string name="diagnostics_scope_selected">Selected in Xposed scope</string>
+    <string name="diagnostics_scope_not_selected">Not selected in Xposed scope</string>
+    <string name="diagnostics_additional_variants">Other installed MediaProvider packages: %1$s</string>
+    <string name="diagnostics_provider_not_installed">Package not detected on this device</string>
+    <string name="diagnostics_download_independent_note">Verified independently from MediaProvider. Media filtering rules still work even if DownloadProvider is not scoped.</string>
+    <string name="diagnostics_request_scope">Request scope in Xposed</string>
+    <string name="diagnostics_request_scope_single">Request scope</string>
+    <string name="diagnostics_scope_request_approved">Scope approved: %1$s. Restart the provider to activate.</string>
+    <string name="diagnostics_scope_request_failed">Scope request failed: %1$s</string>
+    <string name="diagnostics_steps_section">ACTIVATION STEPS</string>
+    <string name="diagnostics_steps_body">1. Enable Media Provider Manager in your Xposed API 102 manager (e.g. LSPosed).\n2. Select the detected MediaProvider package and com.android.providers.downloads in module scope.\n3. Restart the scoped system providers or reboot the device, then return here to verify.</string>
+    <string name="app_list_not_active_desc">Enable the module in your Xposed manager, select %1$s in scope, and restart it.</string>
+    <string name="app_list_scope_restart_desc">The Xposed framework is connected, but %1$s is not running the current module yet. Verify scope selection and restart the provider.</string>
+    <string name="usage_record_not_active_desc">Module is not connected to %1$s. Filtering rules and usage recording are not active until the module is enabled and the provider is restarted.</string>
+    <string name="usage_record_scope_restart_desc">The Xposed framework is connected, but %1$s has not loaded the current module yet. Restart the provider to activate filtering and usage records.</string>
+    <string name="settings_disconnected_notice">Module binder is disconnected. Connect MediaProvider to change global settings.</string>
+    <string name="settings_download_hook_active">Hook active (v%1$d)</string>
+    <string name="settings_download_hook_restart">Restart DownloadProvider</string>
+    <string name="settings_download_hook_inactive">Hook inactive</string>
 </resources>

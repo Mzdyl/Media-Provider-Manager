@@ -23,6 +23,8 @@ import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import me.gm.cleaner.plugin.util.L
 import me.gm.cleaner.plugin.xposed.hooker.DeleteHooker
+import me.gm.cleaner.plugin.xposed.hooker.DownloadProbeContract
+import me.gm.cleaner.plugin.xposed.hooker.DownloadProbeHooker
 import me.gm.cleaner.plugin.xposed.hooker.FileHooker
 import me.gm.cleaner.plugin.xposed.hooker.InsertHooker
 import me.gm.cleaner.plugin.xposed.hooker.MediaTables
@@ -65,7 +67,9 @@ class XposedInit : XposedModule() {
                             MediaStore.AUTHORITY in authorities -> initializeMediaProvider(
                                 context, provider.javaClass.classLoader ?: param.classLoader,
                             )
-                            "downloads" in authorities -> initializeDownloadProvider()
+                            DownloadProbeContract.AUTHORITY in authorities -> initializeDownloadProvider(
+                                context, provider,
+                            )
                         }
                     }
                 } catch (t: Throwable) {
@@ -138,7 +142,7 @@ class XposedInit : XposedModule() {
         log(Log.INFO, "MPM", "Hooked ${methods.size} compatible $name methods")
     }
 
-    private fun initializeDownloadProvider() {
+    private fun initializeDownloadProvider(context: Context, provider: ContentProvider) {
         if (!downloadProviderInitialized.compareAndSet(false, true)) return
         val handles = mutableListOf<HookHandle>()
         try {
@@ -147,11 +151,57 @@ class XposedInit : XposedModule() {
                 handles += hook(File::class.java.getDeclaredMethod(name))
                     .setExceptionMode(ExceptionMode.PROTECTIVE).intercept(hooker)
             }
-            log(Log.INFO, "MPM", "DownloadProvider mkdir and mkdirs hooks ready")
+            installDownloadProbeHook(context, provider, handles)
+            log(Log.INFO, "MPM", "DownloadProvider mkdir, mkdirs, and health probe hooks ready")
         } catch (t: Throwable) {
             handles.forEach { runCatching { it.unhook() } }
             downloadProviderInitialized.set(false)
             L.e("DownloadProvider hook initialization failed; provider will run unmodified", t)
         }
+    }
+
+    private fun installDownloadProbeHook(
+        context: Context,
+        provider: ContentProvider,
+        handles: MutableList<HookHandle>,
+    ) {
+        runCatching {
+            val callMethod = findContentProviderCallMethod(provider.javaClass)
+            if (callMethod == null) {
+                L.e("DownloadProvider call() method not found; skipping health probe hook")
+                return
+            }
+            handles += hook(callMethod)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .intercept(DownloadProbeHooker(context))
+        }.onFailure { t ->
+            L.e("DownloadProvider health probe hook failed; directory hooks remain active", t)
+        }
+    }
+
+    private fun findContentProviderCallMethod(startClass: Class<*>): Method? {
+        var current: Class<*>? = startClass
+        while (current != null) {
+            val fourArg = runCatching {
+                current.getDeclaredMethod(
+                    "call",
+                    String::class.java,
+                    String::class.java,
+                    String::class.java,
+                    Bundle::class.java,
+                )
+            }.getOrNull()
+            if (fourArg != null) return fourArg
+            if (current == ContentProvider::class.java) break
+            current = current.superclass
+        }
+        return runCatching {
+            ContentProvider::class.java.getDeclaredMethod(
+                "call",
+                String::class.java,
+                String::class.java,
+                Bundle::class.java,
+            )
+        }.getOrNull()
     }
 }

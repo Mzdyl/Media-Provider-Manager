@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.R
+import me.gm.cleaner.plugin.model.ModuleDiagnosticsUiState
 import me.gm.cleaner.plugin.model.SpIdentifiers
 import me.gm.cleaner.plugin.model.Template
 import me.gm.cleaner.plugin.model.Templates
@@ -31,6 +32,7 @@ import me.gm.cleaner.plugin.ui.screens.about.AboutScreen
 import me.gm.cleaner.plugin.ui.screens.appdetail.AppDetailScreen
 import me.gm.cleaner.plugin.ui.screens.applist.AppListScreen
 import me.gm.cleaner.plugin.ui.screens.createtemplate.CreateTemplateScreen
+import me.gm.cleaner.plugin.ui.screens.diagnostics.ScopeDiagnosticsScreen
 import me.gm.cleaner.plugin.ui.screens.settings.SettingsScreen
 import me.gm.cleaner.plugin.ui.screens.templates.TemplatesScreen
 import me.gm.cleaner.plugin.ui.screens.usagerecord.UsageRecordScreen
@@ -41,11 +43,19 @@ fun AppNavHost(
     navController: NavHostController,
     modifier: Modifier = Modifier,
     startDestination: Any = AppRoute.AppList,
+    diagnosticsState: ModuleDiagnosticsUiState,
+    onRefreshDiagnostics: () -> Unit,
+    onRequestScope: (packages: List<String>, onResult: (approved: List<String>?, error: String?) -> Unit) -> Unit,
     onOpenDrawer: () -> Unit,
     binderViewModel: BinderViewModel = hiltViewModel(),
 ) {
     val scope = rememberCoroutineScope()
     val connectionGeneration by binderViewModel.connectionGeneration.collectAsStateWithLifecycle()
+    val openDiagnostics: () -> Unit = {
+        navController.navigate(AppRoute.Diagnostics) {
+            launchSingleTop = true
+        }
+    }
 
     // Non-blocking initialization & reload on binder reconnect
     LaunchedEffect(binderViewModel, connectionGeneration) {
@@ -75,6 +85,7 @@ fun AppNavHost(
             AppListScreen(
                 binderViewModel = binderViewModel,
                 onOpenDrawer = onOpenDrawer,
+                onOpenDiagnostics = openDiagnostics,
                 onAppClick = { pkg, label ->
                     navController.navigate(AppRoute.AppDetail(packageName = pkg, label = label))
                 },
@@ -114,13 +125,16 @@ fun AppNavHost(
             UsageRecordScreen(
                 binderViewModel = binderViewModel,
                 onOpenDrawer = onOpenDrawer,
+                onOpenDiagnostics = openDiagnostics,
             )
         }
         composable<AppRoute.Settings> {
             val context = LocalContext.current
             SettingsScreen(
                 rootSpJson = rootSpJson,
+                diagnosticsState = diagnosticsState,
                 onOpenDrawer = onOpenDrawer,
+                onOpenDiagnostics = openDiagnostics,
                 onTemplatesClick = { navController.navigate(AppRoute.Templates) },
                 onBackup = {
                     scope.launch {
@@ -144,7 +158,9 @@ fun AppNavHost(
                     }
                 },
                 onRootSettingsChange = { newJson ->
-                    binderViewModel.writeRootSpAsync(newJson)
+                    if (diagnosticsState.mediaProviderConnected) {
+                        binderViewModel.writeRootSpAsync(newJson)
+                    }
                 },
                 onTemplateRestore = { newJson ->
                     binderViewModel.writeSpResult(SpIdentifiers.TEMPLATE_PREFERENCES, newJson, force = true)
@@ -195,6 +211,14 @@ fun AppNavHost(
         }
         composable<AppRoute.About> {
             AboutScreen(onOpenDrawer = onOpenDrawer)
+        }
+        composable<AppRoute.Diagnostics> {
+            ScopeDiagnosticsScreen(
+                state = diagnosticsState,
+                onNavigateBack = { navController.popBackStack() },
+                onRefresh = onRefreshDiagnostics,
+                onRequestScope = onRequestScope,
+            )
         }
     }
 }

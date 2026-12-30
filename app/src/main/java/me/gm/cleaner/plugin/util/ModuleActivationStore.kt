@@ -15,7 +15,58 @@ object ModuleActivationStore {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _frameworkConnected = MutableStateFlow(false)
     val frameworkConnected = _frameworkConnected.asStateFlow()
+    private val _canRequestScope = MutableStateFlow(false)
+    val canRequestScope = _canRequestScope.asStateFlow()
     private var registered = false
+
+    private fun activeService(): XposedService? = synchronized(services) {
+        services.entries.firstOrNull { it.value }?.key
+    }
+
+    private fun updateServiceFlagsLocked() {
+        val connected = services.values.any { it }
+        _frameworkConnected.value = connected
+        _canRequestScope.value = connected
+    }
+
+    fun currentScope(): Set<String>? {
+        val service = activeService() ?: return null
+        return runCatching { service.scope.toSet() }.getOrNull()
+    }
+
+    fun requestScope(
+        packages: List<String>,
+        onResult: (approved: List<String>?, error: String?) -> Unit,
+    ) {
+        val distinctPackages = packages.filter { it.isNotBlank() }.distinct()
+        if (distinctPackages.isEmpty()) {
+            onResult(emptyList(), null)
+            return
+        }
+        val service = activeService()
+        if (service == null) {
+            onResult(null, "Xposed service unavailable")
+            return
+        }
+        scope.launch {
+            runCatching {
+                service.requestScope(
+                    distinctPackages,
+                    object : XposedService.OnScopeEventListener {
+                        override fun onScopeRequestApproved(approved: MutableList<String>) {
+                            onResult(approved.toList(), null)
+                        }
+
+                        override fun onScopeRequestFailed(message: String) {
+                            onResult(null, message)
+                        }
+                    },
+                )
+            }.onFailure { throwable ->
+                onResult(null, throwable.message ?: throwable.javaClass.simpleName)
+            }
+        }
+    }
 
     @Synchronized
     fun initialize() {
@@ -32,7 +83,7 @@ object ModuleActivationStore {
                     synchronized(services) {
                         // A death callback can arrive while the Binder calls are in flight.
                         if (services.containsKey(service)) services[service] = compatible
-                        _frameworkConnected.value = services.values.any { it }
+                        updateServiceFlagsLocked()
                     }
                 }
             }
@@ -40,7 +91,7 @@ object ModuleActivationStore {
             override fun onServiceDied(service: XposedService) {
                 synchronized(services) {
                     services.remove(service)
-                    _frameworkConnected.value = services.values.any { it }
+                    updateServiceFlagsLocked()
                 }
             }
         })

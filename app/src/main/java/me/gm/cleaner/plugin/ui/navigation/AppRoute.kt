@@ -33,6 +33,9 @@ sealed interface AppRoute {
 
     @Serializable
     data object Templates : AppRoute
+
+    @Serializable
+    data object Diagnostics : AppRoute
 }
 
 val topLevelDestinations = setOf(

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Web
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.R
 import me.gm.cleaner.plugin.dao.RootPreferences
+import me.gm.cleaner.plugin.model.ModuleActivationState
 import me.gm.cleaner.plugin.model.SpIdentifiers
 import me.gm.cleaner.plugin.ui.components.AppIcon
 import me.gm.cleaner.plugin.ui.components.EmptyStateCard
@@ -61,6 +63,7 @@ import me.gm.cleaner.plugin.ui.module.appmanagement.AppListViewModel
 fun AppListScreen(
     binderViewModel: BinderViewModel,
     onOpenDrawer: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
     onAppClick: (packageName: String, label: String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -117,7 +120,9 @@ fun AppListScreen(
                 }
             }
 
-            AppListState.Inactive -> {
+            is AppListState.Inactive -> {
+                val isRestartRequired =
+                    state.activationState == ModuleActivationState.ScopeRestartRequired
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -126,21 +131,39 @@ fun AppListScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     EmptyStateCard(
-                        title = stringResource(R.string.not_active),
-                        subtitle = stringResource(R.string.module_not_active_desc),
+                        title = stringResource(
+                            if (isRestartRequired) {
+                                R.string.active_pending_scope_restart
+                            } else {
+                                R.string.not_active
+                            }
+                        ),
+                        subtitle = stringResource(
+                            if (isRestartRequired) {
+                                R.string.app_list_scope_restart_desc
+                            } else {
+                                R.string.app_list_not_active_desc
+                            },
+                            state.mediaProviderPackage,
+                        ),
                         icon = Icons.Outlined.Apps,
                         action = {
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            binderViewModel.refreshBinder()
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = onOpenDiagnostics) {
+                                    Text(text = stringResource(R.string.scope_diagnostics))
+                                }
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                binderViewModel.refreshBinder()
+                                            }
+                                            viewModel.load()
                                         }
-                                        viewModel.load()
-                                    }
-                                },
-                            ) {
-                                Text(text = stringResource(R.string.retry))
+                                    },
+                                ) {
+                                    Text(text = stringResource(R.string.retry))
+                                }
                             }
                         },
                     )
@@ -202,7 +225,7 @@ private fun AppListContent(
     val displayedList = when (state) {
         is AppListState.Loading -> state.list
         is AppListState.Done -> state.list
-        AppListState.Inactive -> null
+        is AppListState.Inactive -> null
     }.orEmpty()
     PullToRefreshBox(
         isRefreshing = state is AppListState.Loading && state.list != null,
