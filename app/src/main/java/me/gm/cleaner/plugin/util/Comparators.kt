@@ -18,10 +18,12 @@ package me.gm.cleaner.plugin.util
 
 import java.text.Collator
 
-private val collator: Collator by lazy { Collator.getInstance() }
+// Collator is not thread-safe; keep one instance per thread because AppList sorting runs on Dispatchers.Default.
+private val threadLocalCollator: ThreadLocal<Collator> =
+    ThreadLocal.withInitial { Collator.getInstance() }
 
 fun <T> collatorComparator(convert: (T) -> String): Comparator<T> {
     return Comparator { o1, o2 ->
-        collator.compare(convert(o1), convert(o2))
+        threadLocalCollator.get()!!.compare(convert(o1), convert(o2))
     }
 }

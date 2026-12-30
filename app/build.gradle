@@ -83,6 +83,9 @@ android {
         compose = true
     }
     testBuildType = providers.gradleProperty('instrumentedBuildType').getOrElse('debug')
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
     lint {
         checkDependencies = true
     }

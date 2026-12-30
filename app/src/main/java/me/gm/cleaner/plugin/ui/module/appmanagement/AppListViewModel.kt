@@ -22,13 +22,17 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.dao.RootPreferences
@@ -39,10 +43,12 @@ import me.gm.cleaner.plugin.ktx.getValue
 import me.gm.cleaner.plugin.ktx.setValue
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
 import me.gm.cleaner.plugin.util.collatorComparator
+import java.util.concurrent.atomic.AtomicLong
 
 class AppListViewModel(
     application: Application,
-    private val binderViewModel: BinderViewModel
+    private val binderViewModel: BinderViewModel,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : AndroidViewModel(application) {
     private val _isSearchingFlow = MutableStateFlow(false)
     var isSearching: Boolean by _isSearchingFlow
@@ -50,10 +56,8 @@ class AppListViewModel(
     private val _queryTextFlow = MutableStateFlow("")
     var queryText: String by _queryTextFlow
     val queryTextFlow: StateFlow<String> = _queryTextFlow.asStateFlow()
-    val isLoading: Boolean
-        get() = _appsFlow.value is AppListState.Loading
-    private val _appsFlow = MutableStateFlow<AppListState>(AppListState.Loading(0))
     private var loadJob: Job? = null
+    private val loadGeneration = AtomicLong(0L)
 
     private val isHideSystemAppFlow = RootPreferences.isHideSystemAppFlowable.asFlow()
     private val isConfiguredOnlyFlow = RootPreferences.isConfiguredOnlyFlowable.asFlow()
@@ -75,55 +79,52 @@ class AppListViewModel(
             )
         }
 
-    val appsFlow =
-        combine(_appsFlow, filtersFlow) { apps, filters ->
-            when (apps) {
-                is AppListState.Loading -> AppListState.Loading(
-                    progress = apps.progress,
-                    list = apps.list?.let {
-                        transformAppList(it, filters)
-                    },
-                )
-                is AppListState.Done -> AppListState.Done(
-                    transformAppList(apps.list, filters)
-                )
-                AppListState.Inactive -> AppListState.Inactive
-            }
-        }
+    private val pipeline = AppListStatePipeline(
+        filtersFlow = filtersFlow,
+        defaultDispatcher = defaultDispatcher,
+    )
 
-    private fun currentVisibleList(): List<AppListModel>? = when (val state = _appsFlow.value) {
-        is AppListState.Done -> state.list
-        is AppListState.Loading -> state.list
-        AppListState.Inactive -> null
-    }
+    val isLoading: Boolean
+        get() = pipeline.isLoading
+
+    val appsFlow: Flow<AppListState> = pipeline.appsFlow
 
     fun load(
         l: AppListLoader.ProgressListener? = object : AppListLoader.ProgressListener {
             override fun onProgress(progress: Int) {
-                _appsFlow.value = AppListState.Loading(progress, currentVisibleList())
+                pipeline.onProgress(progress)
             }
         }
     ) {
+        val generation = loadGeneration.incrementAndGet()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            _appsFlow.value = AppListState.Loading(0, currentVisibleList())
+            pipeline.onLoadStarted()
             val active = withContext(Dispatchers.IO) { binderViewModel.pingBinder() }
             if (!active) {
-                _appsFlow.value = AppListState.Inactive
+                if (loadGeneration.get() == generation) {
+                    pipeline.onInactive()
+                }
                 return@launch
             }
-            val list = AppListLoader().load(
+            val list = AppListLoader(defaultDispatcher).load(
                 binderViewModel, getApplication<Application>().packageManager, l
             )
-            _appsFlow.value = AppListState.Done(list)
+            if (loadGeneration.get() == generation) {
+                pipeline.onLoaded(list)
+            }
         }
     }
 
     fun update() {
+        val generation = loadGeneration.get()
         viewModelScope.launch {
-            val done = _appsFlow.value as? AppListState.Done ?: return@launch
-            val list = AppListLoader().update(done.list, binderViewModel)
-            _appsFlow.value = AppListState.Done(list)
+            if (pipeline.loadStatus != AppListLoadStatus.DONE) return@launch
+            val currentList = pipeline.currentRawList ?: return@launch
+            val list = AppListLoader(defaultDispatcher).update(currentList, binderViewModel)
+            if (loadGeneration.get() == generation && pipeline.loadStatus == AppListLoadStatus.DONE) {
+                pipeline.onLoaded(list)
+            }
         }
     }
 
@@ -148,12 +149,18 @@ class AppListViewModel(
     }
 }
 
+internal enum class AppListLoadStatus {
+    LOADING,
+    DONE,
+    INACTIVE,
+}
+
 internal data class AppListFilterState(
     val isSearching: Boolean,
     val queryText: String,
     val isHideSystemApp: Boolean,
-    val isConfiguredOnly: Boolean,
     val sortBy: Int,
+    val isConfiguredOnly: Boolean = false,
 )
 
 internal fun transformAppList(
@@ -207,13 +214,89 @@ internal fun <T> filterAndSortApps(
     return sequence.toList()
 }
 
+private data class VersionedList<T>(
+    val version: Long,
+    val list: List<T>,
+)
+
+internal class AppListStatePipeline(
+    filtersFlow: Flow<AppListFilterState>,
+    defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val transformer: (List<AppListModel>, AppListFilterState) -> List<AppListModel> = ::transformAppList,
+) {
+    private val rawVersion = AtomicLong(0L)
+    private val _rawListFlow = MutableStateFlow<VersionedList<AppListModel>?>(null)
+    private val _loadStatusFlow = MutableStateFlow(AppListLoadStatus.LOADING)
+    private val _loadingProgressFlow = MutableStateFlow(0)
+
+    val isLoading: Boolean
+        get() = _loadStatusFlow.value == AppListLoadStatus.LOADING
+
+    val currentRawList: List<AppListModel>?
+        get() = _rawListFlow.value?.list
+
+    val loadStatus: AppListLoadStatus
+        get() = _loadStatusFlow.value
+
+    private val transformedListFlow: Flow<VersionedList<AppListModel>?> =
+        combine(_rawListFlow, filtersFlow.distinctUntilChanged()) { snapshot, filters ->
+            snapshot?.let { VersionedList(it.version, transformer(it.list, filters)) }
+        }.flowOn(defaultDispatcher)
+
+    val appsFlow: Flow<AppListState> =
+        combine(
+            transformedListFlow,
+            _loadStatusFlow,
+            _loadingProgressFlow,
+        ) { transformed, status, progress ->
+            val currentVersion = _rawListFlow.value?.version
+            when (status) {
+                AppListLoadStatus.LOADING -> AppListState.Loading(
+                    progress = if (transformed == null) progress else 0,
+                    list = transformed?.list,
+                )
+                AppListLoadStatus.DONE -> {
+                    if (transformed == null || (currentVersion != null && transformed.version != currentVersion)) {
+                        AppListState.Loading(progress = progress, list = transformed?.list)
+                    } else {
+                        AppListState.Done(transformed.list)
+                    }
+                }
+                AppListLoadStatus.INACTIVE -> AppListState.Inactive
+            }
+        }.distinctUntilChanged()
+
+    fun onLoadStarted() {
+        _loadingProgressFlow.value = 0
+        _loadStatusFlow.value = AppListLoadStatus.LOADING
+    }
+
+    fun onProgress(progress: Int) {
+        if (_rawListFlow.value == null) {
+            _loadingProgressFlow.value = progress
+        }
+    }
+
+    fun onInactive() {
+        _rawListFlow.value = null
+        _loadStatusFlow.value = AppListLoadStatus.INACTIVE
+    }
+
+    fun onLoaded(list: List<AppListModel>) {
+        _rawListFlow.value = VersionedList(rawVersion.incrementAndGet(), list)
+        _loadStatusFlow.value = AppListLoadStatus.DONE
+    }
+}
+
 sealed class AppListState {
     data class Loading(
         val progress: Int,
         val list: List<AppListModel>? = null,
     ) : AppListState()
 
-    data class Done(val list: List<AppListModel>) : AppListState()
+    data class Done(
+        val list: List<AppListModel>
+    ) : AppListState()
 
     data object Inactive : AppListState()
 }

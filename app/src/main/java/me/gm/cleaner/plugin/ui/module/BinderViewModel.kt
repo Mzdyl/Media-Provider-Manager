@@ -273,7 +273,7 @@ class BinderViewModel @Inject constructor(
     val moduleVersion: Int
         get() = serviceCall("getModuleVersion") { moduleVersion } ?: 0
 
-    fun getInstalledPackages(flags: Int): List<PackageInfo> =
+    fun getInstalledPackages(flags: Int = 0): List<PackageInfo> =
         serviceCall("getInstalledPackages") {
             getInstalledPackages(Process.myUid() / AID_USER_OFFSET, flags).list
         } ?: emptyList()
