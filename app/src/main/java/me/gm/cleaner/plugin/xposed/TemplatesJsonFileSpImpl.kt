@@ -35,13 +35,21 @@ class TemplatesJsonFileSpImpl internal constructor(
     private val maxBackoffMs: Long = DEFAULT_MAX_BACKOFF_MS,
     autoStart: Boolean = true,
     delegateFactory: ((String?) -> SharedPreferences)? = null,
-) : JsonFileSpImpl(src, storage, eagerRead = false, delegateFactory = delegateFactory) {
+    private val isStorageUnlocked: () -> Boolean = { true },
+) : JsonFileSpImpl(
+    src,
+    storage,
+    eagerRead = false,
+    delegateFactory = delegateFactory,
+    allowMissingAsEmpty = isStorageUnlocked,
+) {
 
-    constructor(src: File) : this(
+    constructor(src: File, isStorageUnlocked: () -> Boolean = { true }) : this(
         src = src,
         storage = defaultStorage(src),
         executor = createDefaultExecutor(),
         ownsExecutor = true,
+        isStorageUnlocked = isStorageUnlocked,
     )
 
     @Volatile
@@ -65,6 +73,12 @@ class TemplatesJsonFileSpImpl internal constructor(
         if (autoStart) {
             triggerReload()
         }
+    }
+
+    /** Performs a single initial read when storage is unlocked so early queries do not bypass rules. */
+    fun loadNowIfUnlocked() {
+        if (closed || loadedFromDisk || !isStorageUnlocked()) return
+        read()
     }
 
     fun triggerReload() {

@@ -33,6 +33,7 @@ open class JsonFileSpImpl internal constructor(
     private val storage: FileStorage,
     eagerRead: Boolean = true,
     private val delegateFactory: ((String?) -> SharedPreferences)? = null,
+    private val allowMissingAsEmpty: () -> Boolean = { true },
 ) : SharedPreferencesWrapper() {
     internal interface FileStorage {
         @Throws(IOException::class)
@@ -115,7 +116,9 @@ open class JsonFileSpImpl internal constructor(
                 publishLoadedLocked(content)
                 content
             } catch (_: FileNotFoundException) {
-                publishLoadedLocked("")
+                if (allowMissingAsEmpty()) {
+                    publishLoadedLocked("")
+                }
                 ""
             } catch (e: IOException) {
                 // Do not poison contentCache on transient I/O errors such as Direct Boot ENOKEY.
@@ -139,10 +142,18 @@ open class JsonFileSpImpl internal constructor(
                 publishLoadedLocked(content)
                 content
             } catch (_: FileNotFoundException) {
-                publishLoadedLocked("")
-                ""
+                if (allowMissingAsEmpty()) {
+                    publishLoadedLocked("")
+                    ""
+                } else {
+                    throw IllegalStateException("Unable to read ${file.name} while storage is locked")
+                }
             } catch (e: IOException) {
-                L.e("Failed to read ${file.path}", e)
+                val key = errorKey(e)
+                if (lastReadErrorKey != key) {
+                    lastReadErrorKey = key
+                    L.e("Failed to read ${file.path}", e)
+                }
                 throw IllegalStateException("Unable to read ${file.name}", e)
             }
         }

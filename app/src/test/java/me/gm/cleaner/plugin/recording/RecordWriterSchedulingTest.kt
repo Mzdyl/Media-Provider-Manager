@@ -194,4 +194,18 @@ class RecordWriterSchedulingTest {
         assertNull(harness.scheduler.scheduledDelayMs)
         assertEquals(1, harness.cancelCount)
     }
+
+    @Test
+    fun counterOnlyBacklogSwitchesToFastFlushDelay() {
+        val harness = FakeSchedulerHarness()
+        val offerAll = {
+            repeat(RecordPolicy.WRITE_BATCH) { i ->
+                val ticket = harness.buffer.query("pkg.$i", 1, true, 1_000_000L + i)
+                harness.offer(queryCounterOnly(1_000_000L + i).copy(packageName = "pkg.$i"), ticket)
+            }
+        }
+        offerAll()
+        assertTrue(harness.buffer.hasBacklog())
+        assertEquals(RecordWriter.FAST_FLUSH_DELAY_MS, harness.scheduler.scheduledDelayMs)
+    }
 }

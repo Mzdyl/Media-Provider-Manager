@@ -56,7 +56,15 @@ class ManagerService : IManagerService.Stub() {
         private set
     private val observers = RemoteCallbackList<IMediaChangeObserver>()
     val rootSp by lazy { JsonFileSpImpl(File(context.filesDir, "root")) }
-    private val ruleSpLazy = lazy { TemplatesJsonFileSpImpl(File(context.filesDir, "rule")) }
+    private val ruleSpLazy = lazy {
+        TemplatesJsonFileSpImpl(
+            src = File(context.filesDir, "rule"),
+            isStorageUnlocked = {
+                val userManager = context.getSystemService(UserManager::class.java)
+                userManager?.isUserUnlocked != false
+            },
+        )
+    }
     val ruleSp: TemplatesJsonFileSpImpl
         get() = ruleSpLazy.value
 
@@ -121,6 +129,7 @@ class ManagerService : IManagerService.Stub() {
             usageRecordPreference(), ::dispatchMediaChangeInternal)
         queryCircuitBreaker.thresholdPerWindow = queryRateLimitPreference()
         registerUserUnlockedReceiver(context)
+        ruleSp.loadNowIfUnlocked()
         ruleSp.triggerReload()
     }
 

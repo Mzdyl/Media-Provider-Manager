@@ -48,6 +48,7 @@ class RecordBuffer(initiallyEnabled: Boolean, private val session: String = UUID
 
     @Synchronized fun hasPending() = pending.isNotEmpty()
     @Synchronized fun hasPriorityPending() = pending.values.any(::isPriority)
+    @Synchronized fun hasBacklog() = pending.size >= RecordPolicy.WRITE_BATCH
     @Synchronized fun reset() { generation++; pending.clear(); sampled.clear() }
     @Synchronized fun setEnabled(value: Boolean) { enabled = value; if (!value) reset() }
 

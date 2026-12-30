@@ -33,6 +33,16 @@ interface MediaProviderHooker {
         private val queryBuilderMethods = ConcurrentHashMap<Class<*>, List<Method>>()
         private val callingIdentityFields = ConcurrentHashMap<Class<*>, Field>()
         private val packageNameMethods = ConcurrentHashMap<Class<*>, Method>()
+        private val cacheLock = Any()
+
+        private fun <K : Any, V : Any> putBounded(cache: ConcurrentHashMap<K, V>, key: K, value: V) {
+            synchronized(cacheLock) {
+                if (!cache.containsKey(key) && cache.size >= CACHE_LIMIT) {
+                    cache.clear()
+                }
+                cache[key] = value
+            }
+        }
 
         /**
          * `FuseDaemon.native_is_fuse_thread()` answers for the calling thread, so one probe per
@@ -48,8 +58,7 @@ interface MediaProviderHooker {
                 try {
                     val field = current.getDeclaredField("mCallingIdentity")
                     field.isAccessible = true
-                    if (callingIdentityFields.size >= CACHE_LIMIT) callingIdentityFields.clear()
-                    callingIdentityFields[providerClass] = field
+                    putBounded(callingIdentityFields, providerClass, field)
                     return field
                 } catch (_: NoSuchFieldException) {
                     current = current.superclass
@@ -65,8 +74,7 @@ interface MediaProviderHooker {
                 try {
                     val method = current.getDeclaredMethod("getPackageName")
                     method.isAccessible = true
-                    if (packageNameMethods.size >= CACHE_LIMIT) packageNameMethods.clear()
-                    packageNameMethods[identityClass] = method
+                    putBounded(packageNameMethods, identityClass, method)
                     return method
                 } catch (_: NoSuchMethodException) {
                     current = current.superclass
@@ -78,8 +86,7 @@ interface MediaProviderHooker {
                 throw NoSuchMethodException("${identityClass.name}.getPackageName()")
             }
             method.isAccessible = true
-            if (packageNameMethods.size >= CACHE_LIMIT) packageNameMethods.clear()
-            packageNameMethods[identityClass] = method
+            putBounded(packageNameMethods, identityClass, method)
             return method
         }
 
