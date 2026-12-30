@@ -107,7 +107,6 @@
     <string name="no_apps_found">找不到應用程式</string>
     <string name="no_usage_records_found">找不到使用記錄</string>
     <string name="no_templates">尚無模板</string>
-    <string name="all_apps">全部應用程式</string>
     <string name="apps_selected_count">已選擇 %d 個應用程式</string>
     <string name="template_save_validation">請填寫模板名稱並至少選擇一個掛鉤操作</string>
     <string name="template_name_exists">模板名稱已存在</string>

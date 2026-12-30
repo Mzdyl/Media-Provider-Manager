@@ -107,6 +107,45 @@ class TemplatesTest {
     }
 
     @Test
+    fun restrictedPermittedMediaTypesReturnsSortedUnionAndIgnoresUnrestrictedTemplates() {
+        assertTrue(Templates.restrictedPermittedMediaTypes(emptyList()).isEmpty())
+
+        val unrestrictedNull = Template(
+            templateName = "null types",
+            hookOperation = listOf("query"),
+            applyToApp = listOf("com.example.reader"),
+            permittedMediaTypes = null,
+            filterPath = null,
+        )
+        val unrestrictedEmpty = unrestrictedNull.copy(
+            templateName = "empty types",
+            permittedMediaTypes = emptyList(),
+        )
+        val unrestrictedAll = unrestrictedNull.copy(
+            templateName = "all types",
+            permittedMediaTypes = (0..6).toList(),
+        )
+        assertTrue(
+            Templates.restrictedPermittedMediaTypes(
+                listOf(unrestrictedNull, unrestrictedEmpty, unrestrictedAll),
+            ).isEmpty(),
+        )
+
+        val highTypes = unrestrictedNull.copy(
+            templateName = "high types",
+            permittedMediaTypes = listOf(5, 3),
+        )
+        val lowTypes = unrestrictedNull.copy(
+            templateName = "low types",
+            permittedMediaTypes = listOf(3, 1),
+        )
+        val result = Templates.restrictedPermittedMediaTypes(
+            listOf(unrestrictedNull, unrestrictedAll, highTypes, lowTypes, unrestrictedEmpty),
+        )
+        assertEquals(listOf(1, 3, 5), result.toList())
+    }
+
+    @Test
     fun rejectsDuplicateNamesAndUnsupportedOperations() {
         assertThrows(IllegalArgumentException::class.java) {
             Templates(

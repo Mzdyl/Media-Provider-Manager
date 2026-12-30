@@ -46,6 +46,13 @@ class Templates(json: String?) {
     companion object {
         private const val MAX_CACHE_SIZE = 200
         private val ALL_MEDIA_TYPES = (0..6).toSet()
+
+        internal fun restrictedPermittedMediaTypes(templates: List<Template>): Set<Int> =
+            templates.asSequence()
+                .map { it.permittedMediaTypes.orEmpty().toSet() }
+                .filter { it.isNotEmpty() && it != ALL_MEDIA_TYPES }
+                .flatten()
+                .toSortedSet()
     }
 
     init {
@@ -61,7 +68,7 @@ class Templates(json: String?) {
                 require(template.applyToApp?.none { it.isBlank() } != false) {
                     "Application package name must not be blank"
                 }
-                require(template.permittedMediaTypes?.all { it in 0..6 } != false) {
+                require(template.permittedMediaTypes?.all { it in ALL_MEDIA_TYPES } != false) {
                     "Unsupported media type"
                 }
                 require(template.filterPath?.none { it.isBlank() } != false) {
@@ -101,11 +108,7 @@ class Templates(json: String?) {
         data: String?,
         mimeType: String?,
     ): Boolean {
-        val permittedTypes = templates.asSequence()
-            .map { it.permittedMediaTypes.orEmpty().toSet() }
-            .filter { it.isNotEmpty() && it != ALL_MEDIA_TYPES }
-            .flatten()
-            .toSet()
+        val permittedTypes = restrictedPermittedMediaTypes(templates)
         val mediaTypeRejected = mimeType != null && permittedTypes.isNotEmpty() &&
             MimeUtils.resolveMediaType(mimeType) !in permittedTypes
         val pathRejected = data != null && templates.asSequence()

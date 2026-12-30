@@ -105,7 +105,6 @@
     <string name="no_apps_found">没有找到应用</string>
     <string name="no_usage_records_found">没有找到使用记录</string>
     <string name="no_templates">还没有模板</string>
-    <string name="all_apps">全部应用</string>
     <string name="apps_selected_count">已选择 %d 个应用</string>
     <string name="template_save_validation">请填写模板名并至少选择一个挂钩操作</string>
     <string name="template_name_exists">模板名已存在</string>
