@@ -70,11 +70,11 @@ fun TemplatesScreen(
     onDuplicateTemplate: (Template) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
     var templatePendingDelete by remember { mutableStateOf<Template?>(null) }
     var isCleaning by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val cleanFailedMessage = stringResource(R.string.clean_uninstalled_apps_failed)
+    val cleanedMessage = stringResource(R.string.uninstalled_apps_cleaned)
     val deleteFailedMessage = stringResource(R.string.template_delete_failed)
     var isSearching by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }

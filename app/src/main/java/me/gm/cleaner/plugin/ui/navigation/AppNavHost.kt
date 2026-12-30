@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.model.SpIdentifiers
 import me.gm.cleaner.plugin.model.Template
+import me.gm.cleaner.plugin.R
 import me.gm.cleaner.plugin.model.Templates
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
 import me.gm.cleaner.plugin.ui.screens.about.AboutScreen
