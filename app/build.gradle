@@ -21,8 +21,10 @@ android {
         versionName '1.1.0-dev'
         buildConfigField 'int', 'XPOSED_API_VERSION', '102'
         testInstrumentationRunner providers.gradleProperty('testRunner').getOrElse('me.gm.cleaner.plugin.Api102Instrumentation')
-        multiDexEnabled false
-        resourceConfigurations += ['en', 'zh-rCN', 'zh-rTW']
+    }
+
+    androidResources {
+        localeFilters += ['en', 'zh-rCN', 'zh-rTW']
     }
 
     signingConfigs {
@@ -32,20 +34,20 @@ android {
                 storePassword System.getenv("SIGNING_KEY_STORE_PASSWORD")
                 keyAlias System.getenv("SIGNING_KEY_ALIAS")
                 keyPassword System.getenv("SIGNING_KEY_PASSWORD")
-                v1SigningEnabled true
-                v2SigningEnabled true
-                enableV3Signing true
-                enableV4Signing true
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = true
             }
         }
     }
     buildTypes {
         release {
             minifyEnabled true
-            shrinkResources true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (System.getenv("SIGNING_KEY_STORE")) {
-                signingConfig signingConfigs.release
+                signingConfig = signingConfigs.release
             }
         }
     }
@@ -54,15 +56,15 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     buildFeatures {
-        aidl true
-        buildConfig true
-        compose true
+        aidl = true
+        buildConfig = true
+        compose = true
     }
     testBuildType = providers.gradleProperty('instrumentedBuildType').getOrElse('debug')
     lint {
-        checkDependencies true
+        checkDependencies = true
     }
-    namespace 'me.gm.cleaner.plugin'
+    namespace = 'me.gm.cleaner.plugin'
 }
 
 dependencies {
@@ -71,8 +73,6 @@ dependencies {
     testImplementation 'io.github.libxposed:api:102.0.0'
     implementation 'androidx.core:core-ktx:1.13.1'
     def lifecycleVersion = '2.7.0'
-    implementation "androidx.lifecycle:lifecycle-livedata-ktx:$lifecycleVersion"
-    implementation "androidx.lifecycle:lifecycle-runtime-ktx:$lifecycleVersion"
     implementation "androidx.lifecycle:lifecycle-viewmodel-ktx:$lifecycleVersion"
     implementation "androidx.lifecycle:lifecycle-viewmodel-compose:$lifecycleVersion"
     implementation "androidx.lifecycle:lifecycle-runtime-compose:$lifecycleVersion"
@@ -81,7 +81,6 @@ dependencies {
     implementation platform('androidx.compose:compose-bom:2026.03.00')
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.ui:ui-graphics'
-    implementation 'androidx.compose.ui:ui-tooling-preview'
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.material:material-icons-extended'
     implementation 'androidx.activity:activity-compose:1.12.0'
@@ -91,7 +90,6 @@ dependencies {
     implementation 'com.google.accompanist:accompanist-drawablepainter:0.37.3'
     def roomVersion = '2.6.1'
     ksp "androidx.room:room-compiler:$roomVersion"
-    implementation "androidx.room:room-ktx:$roomVersion"
     implementation "androidx.room:room-runtime:$roomVersion"
     def glideVersion = '4.16.0'
     implementation "com.github.bumptech.glide:glide:$glideVersion"
