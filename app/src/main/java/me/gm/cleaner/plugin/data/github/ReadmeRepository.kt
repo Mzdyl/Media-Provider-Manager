@@ -19,18 +19,47 @@ package me.gm.cleaner.plugin.data.github
 import java.io.IOException
 import javax.inject.Inject
 
-class ReadmeRepository @Inject constructor(private val service: ReadmeService) {
+fun interface ReadmeFallbackProvider {
+    fun read(assetName: String): String
+}
 
-    fun getRawReadme(languageTag: String): Result<String> = runCatching {
-        val call = if (languageTag.startsWith("zh", ignoreCase = true)) {
-            service.zh
-        } else {
-            service.en
+class ReadmeRepository @Inject constructor(
+    private val service: ReadmeService,
+    private val fallbackProvider: ReadmeFallbackProvider,
+) {
+
+    fun getRawReadme(languageTag: String): Result<String> {
+        val isZh = languageTag.startsWith("zh", ignoreCase = true)
+        val remoteResult = runCatching {
+            val call = if (isZh) {
+                service.zh
+            } else {
+                service.en
+            }
+            val response = call.execute()
+            if (!response.isSuccessful) {
+                throw IOException("HTTP ${response.code()}")
+            }
+            response.body() ?: throw IOException("HTTP ${response.code()}")
         }
-        val response = call.execute()
-        if (!response.isSuccessful) {
-            throw IOException("HTTP ${response.code()}")
+        if (remoteResult.isSuccess) {
+            return remoteResult
         }
-        response.body() ?: throw IOException("HTTP ${response.code()}")
+        val assetName = if (isZh) ASSET_ZH else ASSET_EN
+        return runCatching {
+            fallbackProvider.read(assetName)
+        }.recoverCatching { fallbackError ->
+            val remoteError = remoteResult.exceptionOrNull()
+            if (remoteError != null) {
+                remoteError.addSuppressed(fallbackError)
+                throw remoteError
+            }
+            throw fallbackError
+        }
+    }
+
+    companion object {
+        internal const val ASSET_EN = "README.md"
+        internal const val ASSET_ZH = "README_zh-CN.md"
     }
 }

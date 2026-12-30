@@ -45,6 +45,7 @@ import io.noties.markwon.Markwon
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import io.noties.markwon.html.HtmlPlugin
 import io.noties.markwon.image.glide.GlideImagesPlugin
+import kotlinx.coroutines.CancellationException
 import me.gm.cleaner.plugin.R
 import me.gm.cleaner.plugin.ui.components.EmptyStateCard
 import me.gm.cleaner.plugin.ui.components.TopLevelTopBar
@@ -61,10 +62,15 @@ fun AboutScreen(
     var reloadKey by remember { mutableStateOf(0) }
 
     LaunchedEffect(viewModel, reloadKey) {
+        isLoading = true
+        errorMessage = null
         try {
             val result = viewModel.getRawReadmeAsync().await()
             readmeContent = result.getOrThrow()
+            errorMessage = null
             isLoading = false
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             errorMessage = e.message ?: e::class.java.simpleName
             isLoading = false
