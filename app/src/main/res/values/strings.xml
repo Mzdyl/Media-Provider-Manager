@@ -59,6 +59,7 @@
     <string name="global_header">GLOBAL</string>
     <string name="reject_nonstandard_dir_title">Reject creating non-standard directory</string>
     <string name="reject_nonstandard_dir_summary">System apps in AOSP never create non-standard directories, but some manufacturers changed this behavior.</string>
+    <string name="always_on">Always on</string>
     <string name="usage_record_title" translatable="false">@string/usage_record</string>
     <string name="usage_record_summary">Keeps at most 7 days and 5,000 groups. Query counts are grouped within one minute with one bounded detail sample (up to 8 KiB). Turning this off discards pending records; filtering and background cleanup continue.</string>
     <string name="query_rate_limit_title">Query rate breaker</string>

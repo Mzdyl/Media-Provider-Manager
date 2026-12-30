@@ -69,6 +69,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -336,13 +337,21 @@ fun CreateTemplateScreen(
                 PreferenceGroup {
                     PathPickerRow(
                         title = stringResource(R.string.add_path),
-                        onClick = { if (!isSaving) openDocumentTreeLauncher.launch(null) },
+                        icon = Icons.Default.Folder,
+                        enabled = !isSaving,
+                        onClick = { openDocumentTreeLauncher.launch(null) },
                     )
-                    TextButton(enabled = !isSaving, onClick = {
-                        editingPath = null
-                        pathInput = ""
-                        pathEditorOpen = true
-                    }) { Text(stringResource(R.string.enter_path)) }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    PathPickerRow(
+                        title = stringResource(R.string.enter_path),
+                        icon = Icons.Default.Edit,
+                        enabled = !isSaving,
+                        onClick = {
+                            editingPath = null
+                            pathInput = ""
+                            pathEditorOpen = true
+                        },
+                    )
                     if (selectedFilterPaths.isNotEmpty()) {
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     }
@@ -651,23 +660,30 @@ private fun TargetAppPickerDialog(
 @Composable
 private fun PathPickerRow(
     title: String,
+    icon: ImageVector = Icons.Default.Folder,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = Icons.Default.Folder,
+            imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         )
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            },
             modifier = Modifier.padding(start = 12.dp),
         )
     }

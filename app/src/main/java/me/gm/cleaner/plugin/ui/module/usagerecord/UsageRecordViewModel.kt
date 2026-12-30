@@ -18,6 +18,8 @@ package me.gm.cleaner.plugin.ui.module.usagerecord
 
 import android.app.Application
 import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -159,7 +161,15 @@ class UsageRecordViewModel(
             } else {
                 val resolved = runCatching {
                     // Try local PackageManager first (faster than Binder)
-                    packageManager.getPackageInfo(record.packageName, 0)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        packageManager.getPackageInfo(
+                            record.packageName,
+                            PackageManager.PackageInfoFlags.of(0),
+                        )
+                    } else {
+                        @Suppress("DEPRECATION")
+                        packageManager.getPackageInfo(record.packageName, 0)
+                    }
                 }.getOrNull() ?: binderViewModel.getPackageInfo(record.packageName)
                 synchronized(packageInfoCache) {
                     packageInfoCache[record.packageName] = Optional.ofNullable(resolved)

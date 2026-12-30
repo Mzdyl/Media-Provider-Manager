@@ -49,6 +49,7 @@
     <string name="global_header">全局</string>
     <string name="reject_nonstandard_dir_title">禁止创建不规范文件夹</string>
     <string name="reject_nonstandard_dir_summary">在 AOSP 中系统应用不会创建非标准文件夹，但是一些设备生产商修改了这一行为。</string>
+    <string name="always_on">始终开启</string>
     <string name="usage_record_summary">最多保留 7 天、5000 组。查询在一分钟内归并计数，仅保留一次明细采样（最多 8 KiB）。关闭会丢弃待保存记录，过滤和后台清理仍继续。</string>
     <string name="query_rate_limit_title">查询频率熔断</string>
     <string name="query_rate_limit_summary">对查询媒体的频率远高于正常的应用跳过过滤与记录，冷却后自动恢复。避免单个异常应用通过本模块拖垮设备。</string>

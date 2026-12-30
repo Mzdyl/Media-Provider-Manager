@@ -5,8 +5,11 @@ import android.app.Instrumentation;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Environment;
@@ -97,6 +100,20 @@ public final class Api102Instrumentation extends Instrumentation {
         call(21, p -> { p.writeInt(who); p.writeString(json); }, p -> null);
     }
 
+    private static PackageInfo getInstalledPackageInfo(PackageManager packageManager, String packageName)
+            throws PackageManager.NameNotFoundException {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0));
+        }
+        return getInstalledPackageInfoLegacy(packageManager, packageName);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static PackageInfo getInstalledPackageInfoLegacy(PackageManager packageManager, String packageName)
+            throws PackageManager.NameNotFoundException {
+        return packageManager.getPackageInfo(packageName, 0);
+    }
+
     private void runRegression() throws Exception {
         stage("binder");
         try (Cursor cursor = resolver.query(MediaStore.Images.Media.INTERNAL_CONTENT_URI, null, null, null, null)) {
@@ -105,7 +122,7 @@ public final class Api102Instrumentation extends Instrumentation {
         }
         check(service != null, "No module Binder; enable API 102 module and restart its scope");
         check(call(1, p -> {}, Parcel::readInt) == 102, "Injected API must be 102");
-        long installed = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).getLongVersionCode();
+        long installed = getInstalledPackageInfo(context.getPackageManager(), context.getPackageName()).getLongVersionCode();
         check(call(0, p -> {}, Parcel::readInt) == installed, "Injected module version differs from installed version");
         awaitExternalVolume();
         long readyDeadline = SystemClock.elapsedRealtime() + 30_000;
