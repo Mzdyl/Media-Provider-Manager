@@ -2,7 +2,6 @@ package me.gm.cleaner.plugin.ui.screens.settings
 
 import android.content.ClipboardManager
 import android.content.Context
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,14 +16,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.filled.Rule
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,27 +48,34 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.R
-import me.gm.cleaner.plugin.model.Templates
 import me.gm.cleaner.plugin.ui.components.PreferenceGroup
 import me.gm.cleaner.plugin.ui.components.SectionHeader
+import me.gm.cleaner.plugin.ui.components.StatusBadge
+import me.gm.cleaner.plugin.ui.components.StatusBadgeTone
 import me.gm.cleaner.plugin.ui.components.TopLevelTopBar
 import org.json.JSONObject
 
 @Composable
 fun SettingsScreen(
     rootSpJson: String?,
+    isModuleConnected: Boolean,
+    onRefreshConnection: suspend () -> Boolean,
     onOpenDrawer: () -> Unit,
     onTemplatesClick: () -> Unit,
-    onBackup: () -> Unit,
-    onRootSettingsChange: (String) -> Unit,
-    onTemplateRestore: (String) -> Result<Unit>,
+    onBackup: suspend () -> BackupResult,
+    onRootSettingsChange: suspend (String) -> Result<Unit>,
+    onTemplateRestore: suspend (String?) -> RestoreResult,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val isModuleReady = isModuleConnected && rootSpJson != null
+    var isRefreshing by remember { mutableStateOf(false) }
+    var isSavingRootSettings by remember { mutableStateOf(false) }
+    val controlsEnabled = isModuleReady && !isSavingRootSettings
+
     val prefs = remember(rootSpJson) {
         runCatching { JSONObject(rootSpJson ?: "{}") }.getOrDefault(JSONObject())
     }
@@ -72,12 +86,44 @@ fun SettingsScreen(
         mutableStateOf(prefs.optInt(QUERY_RATE_LIMIT_KEY, QUERY_RATE_LIMIT_DEFAULT))
     }
     var rateLimitDialog by remember { mutableStateOf(false) }
-    val persistQueryRateLimit: (Int) -> Unit = { value ->
-        queryRateLimit = value
-        val updated = JSONObject(prefs.toString())
-        updated.put("usage_record", usageRecord)
-        updated.put(QUERY_RATE_LIMIT_KEY, value)
-        onRootSettingsChange(updated.toString())
+    val settingsSaveFailedMessage = stringResource(R.string.settings_save_failed)
+    val retryLabel = stringResource(R.string.retry)
+    val backupOkMessage = stringResource(R.string.backup_ok)
+    val backupFailDisconnectedMessage = stringResource(R.string.backup_fail_disconnected)
+    val backupFailEmptyMessage = stringResource(R.string.backup_fail_empty)
+    val restoreOkMessage = stringResource(R.string.restore_ok)
+    val restoreFailDisconnectedMessage = stringResource(R.string.restore_fail_disconnected)
+    val restoreFailInvalidMessage = stringResource(R.string.restore_fail_invalid)
+    val restoreFailWriteMessage = stringResource(R.string.restore_fail_write)
+
+    fun persistRootSettings(targetUsageRecord: Boolean, targetQueryRateLimit: Int) {
+        if (isSavingRootSettings) return
+        val previousUsageRecord = usageRecord
+        val previousQueryRateLimit = queryRateLimit
+        usageRecord = targetUsageRecord
+        queryRateLimit = targetQueryRateLimit
+        isSavingRootSettings = true
+        val updated = JSONObject(prefs.toString()).apply {
+            put("usage_record", targetUsageRecord)
+            put(QUERY_RATE_LIMIT_KEY, targetQueryRateLimit)
+        }
+        scope.launch {
+            val result = onRootSettingsChange(updated.toString())
+            isSavingRootSettings = false
+            if (result.isFailure) {
+                usageRecord = previousUsageRecord
+                queryRateLimit = previousQueryRateLimit
+                snackbarHostState.currentSnackbarData?.dismiss()
+                val action = snackbarHostState.showSnackbar(
+                    message = settingsSaveFailedMessage,
+                    actionLabel = retryLabel,
+                    duration = SnackbarDuration.Short,
+                )
+                if (action == SnackbarResult.ActionPerformed) {
+                    persistRootSettings(targetUsageRecord, targetQueryRateLimit)
+                }
+            }
+        }
     }
 
     Scaffold(
@@ -87,6 +133,7 @@ fun SettingsScreen(
                 onOpenDrawer = onOpenDrawer,
             )
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { paddingValues ->
         LazyColumn(
             modifier = Modifier
@@ -95,6 +142,24 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
+            if (!isModuleReady) {
+                item {
+                    ModuleDisconnectedBanner(
+                        isRefreshing = isRefreshing,
+                        onRefresh = {
+                            if (isRefreshing) return@ModuleDisconnectedBanner
+                            isRefreshing = true
+                            scope.launch {
+                                try {
+                                    onRefreshConnection()
+                                } finally {
+                                    isRefreshing = false
+                                }
+                            }
+                        },
+                    )
+                }
+            }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader(
@@ -111,13 +176,10 @@ fun SettingsScreen(
                             title = stringResource(R.string.usage_record_title),
                             summary = stringResource(R.string.usage_record_summary),
                             checked = usageRecord,
+                            enabled = controlsEnabled,
                             icon = Icons.Default.Tune,
                             onCheckedChange = { newValue ->
-                                usageRecord = newValue
-                                val updated = JSONObject(prefs.toString())
-                                updated.put("usage_record", newValue)
-                                updated.put(QUERY_RATE_LIMIT_KEY, queryRateLimit)
-                                onRootSettingsChange(updated.toString())
+                                persistRootSettings(newValue, queryRateLimit)
                             },
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -125,9 +187,13 @@ fun SettingsScreen(
                             title = stringResource(R.string.query_rate_limit_title),
                             summary = stringResource(R.string.query_rate_limit_summary),
                             checked = queryRateLimit > 0,
+                            enabled = controlsEnabled,
                             icon = Icons.Default.Tune,
                             onCheckedChange = { enabled ->
-                                persistQueryRateLimit(if (enabled) QUERY_RATE_LIMIT_DEFAULT else 0)
+                                persistRootSettings(
+                                    usageRecord,
+                                    if (enabled) QUERY_RATE_LIMIT_DEFAULT else 0,
+                                )
                             },
                         )
                         if (queryRateLimit > 0) {
@@ -136,6 +202,7 @@ fun SettingsScreen(
                                 title = stringResource(R.string.query_rate_limit_value_title),
                                 summary = stringResource(R.string.query_rate_limit_value_summary),
                                 value = stringResource(R.string.query_rate_limit_value, queryRateLimit),
+                                enabled = controlsEnabled,
                                 onClick = { rateLimitDialog = true },
                             )
                         }
@@ -169,13 +236,25 @@ fun SettingsScreen(
                             title = stringResource(R.string.backup_title),
                             summary = stringResource(R.string.backup_restore_header),
                             icon = Icons.Default.ContentCopy,
-                            onClick = onBackup,
+                            enabled = isModuleReady,
+                            onClick = {
+                                scope.launch {
+                                    val message = when (onBackup()) {
+                                        is BackupResult.Success -> backupOkMessage
+                                        BackupResult.Disconnected -> backupFailDisconnectedMessage
+                                        BackupResult.Empty -> backupFailEmptyMessage
+                                    }
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    snackbarHostState.showSnackbar(message)
+                                }
+                            },
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsNavItem(
                             title = stringResource(R.string.restore_title),
                             summary = stringResource(R.string.restore_summary),
                             icon = Icons.Default.ContentCopy,
+                            enabled = isModuleReady,
                             onClick = {
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 val clip = clipboard.primaryClip
@@ -184,19 +263,15 @@ fun SettingsScreen(
                                 } else {
                                     null
                                 }
-                                if (text.isNullOrEmpty() || runCatching { Templates(text) }.isFailure) {
-                                    Toast.makeText(context, R.string.restore_fail_invalid, Toast.LENGTH_SHORT).show()
-                                } else {
-                                    scope.launch {
-                                        val result = withContext(Dispatchers.IO) {
-                                            onTemplateRestore(text)
-                                        }
-                                        Toast.makeText(
-                                            context,
-                                            if (result.isSuccess) R.string.restore_ok else R.string.restore_fail_invalid,
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
+                                scope.launch {
+                                    val message = when (onTemplateRestore(text)) {
+                                        RestoreResult.Success -> restoreOkMessage
+                                        RestoreResult.Disconnected -> restoreFailDisconnectedMessage
+                                        RestoreResult.InvalidData -> restoreFailInvalidMessage
+                                        RestoreResult.WriteFailed -> restoreFailWriteMessage
                                     }
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    snackbarHostState.showSnackbar(message)
                                 }
                             },
                         )
@@ -211,10 +286,58 @@ fun SettingsScreen(
             initial = queryRateLimit,
             onDismiss = { rateLimitDialog = false },
             onConfirm = { value ->
-                persistQueryRateLimit(value)
+                persistRootSettings(usageRecord, value)
                 rateLimitDialog = false
             },
         )
+    }
+}
+
+@Composable
+private fun ModuleDisconnectedBanner(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusBadge(
+                    text = stringResource(R.string.not_active),
+                    icon = Icons.Default.WarningAmber,
+                    tone = StatusBadgeTone.Negative,
+                )
+                TextButton(
+                    enabled = !isRefreshing,
+                    onClick = onRefresh,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                    Text(stringResource(R.string.refresh))
+                }
+            }
+            Text(
+                text = stringResource(R.string.settings_module_disconnected_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -296,17 +419,26 @@ private fun SettingsValueItem(
     title: String,
     summary: String,
     value: String,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                },
+            )
             Text(
                 text = summary,
                 style = MaterialTheme.typography.bodyMedium,
@@ -317,7 +449,11 @@ private fun SettingsValueItem(
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            },
         )
     }
 }
@@ -378,25 +514,31 @@ private fun SettingsNavItem(
     title: String,
     summary: String,
     icon: ImageVector,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
             modifier = Modifier.padding(end = 12.dp),
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                },
             )
             Text(
                 text = summary,
@@ -408,7 +550,7 @@ private fun SettingsNavItem(
         Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outline,
         )
     }
 }

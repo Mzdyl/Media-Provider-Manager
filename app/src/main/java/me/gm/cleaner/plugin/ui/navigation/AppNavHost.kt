@@ -4,13 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.util.SparseArray
-import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -20,9 +18,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import me.gm.cleaner.plugin.R
 import me.gm.cleaner.plugin.model.SpIdentifiers
 import me.gm.cleaner.plugin.model.Template
 import me.gm.cleaner.plugin.model.Templates
@@ -31,7 +27,10 @@ import me.gm.cleaner.plugin.ui.screens.about.AboutScreen
 import me.gm.cleaner.plugin.ui.screens.appdetail.AppDetailScreen
 import me.gm.cleaner.plugin.ui.screens.applist.AppListScreen
 import me.gm.cleaner.plugin.ui.screens.createtemplate.CreateTemplateScreen
+import me.gm.cleaner.plugin.ui.screens.settings.BackupResult
 import me.gm.cleaner.plugin.ui.screens.settings.SettingsScreen
+import me.gm.cleaner.plugin.ui.screens.settings.evaluateBackup
+import me.gm.cleaner.plugin.ui.screens.settings.evaluateRestore
 import me.gm.cleaner.plugin.ui.screens.templates.TemplatesScreen
 import me.gm.cleaner.plugin.ui.screens.usagerecord.UsageRecordScreen
 import me.gm.cleaner.plugin.util.collatorComparator
@@ -44,8 +43,8 @@ fun AppNavHost(
     onOpenDrawer: () -> Unit,
     binderViewModel: BinderViewModel = hiltViewModel(),
 ) {
-    val scope = rememberCoroutineScope()
     val connectionGeneration by binderViewModel.connectionGeneration.collectAsStateWithLifecycle()
+    val isModuleConnected by binderViewModel.isConnected.collectAsStateWithLifecycle()
 
     // Non-blocking initialization & reload on binder reconnect
     LaunchedEffect(binderViewModel, connectionGeneration) {
@@ -120,34 +119,47 @@ fun AppNavHost(
             val context = LocalContext.current
             SettingsScreen(
                 rootSpJson = rootSpJson,
+                isModuleConnected = isModuleConnected,
+                onRefreshConnection = {
+                    withContext(Dispatchers.IO) {
+                        binderViewModel.refreshAndReload()
+                    }
+                },
                 onOpenDrawer = onOpenDrawer,
                 onTemplatesClick = { navController.navigate(AppRoute.Templates) },
                 onBackup = {
-                    scope.launch {
-                        val freshJson = withContext(Dispatchers.IO) {
-                            if (binderViewModel.pingBinder()) {
-                                binderViewModel.readTemplateSp()
-                            } else {
-                                null
-                            }
-                        }
-                        val hasValidRules = !freshJson.isNullOrEmpty() &&
-                            runCatching { Templates(freshJson).values.isNotEmpty() }.getOrDefault(false)
-                        if (!hasValidRules) {
-                            Toast.makeText(context, R.string.backup_fail_empty, Toast.LENGTH_SHORT).show()
-                        } else {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = ClipData.newPlainText("MediaProviderManagerRules", freshJson)
-                            clipboard.setPrimaryClip(clip)
-                            Toast.makeText(context, R.string.backup_ok, Toast.LENGTH_SHORT).show()
-                        }
+                    val result = withContext(Dispatchers.IO) {
+                        evaluateBackup(
+                            isConnected = binderViewModel.pingBinder(),
+                            readTemplates = { binderViewModel.readTemplateSp() },
+                        )
                     }
+                    if (result is BackupResult.Success) {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = ClipData.newPlainText("MediaProviderManagerRules", result.json)
+                        clipboard.setPrimaryClip(clip)
+                    }
+                    result
                 },
                 onRootSettingsChange = { newJson ->
-                    binderViewModel.writeRootSpAsync(newJson)
+                    withContext(Dispatchers.IO) {
+                        binderViewModel.writeRootSp(newJson)
+                    }
                 },
-                onTemplateRestore = { newJson ->
-                    binderViewModel.writeSpResult(SpIdentifiers.TEMPLATE_PREFERENCES, newJson, force = true)
+                onTemplateRestore = { clipboardText ->
+                    withContext(Dispatchers.IO) {
+                        evaluateRestore(
+                            isConnected = binderViewModel.pingBinder(),
+                            clipboardText = clipboardText,
+                            writeTemplates = { validJson ->
+                                binderViewModel.writeSpResult(
+                                    SpIdentifiers.TEMPLATE_PREFERENCES,
+                                    validJson,
+                                    force = true,
+                                )
+                            },
+                        )
+                    }
                 },
             )
         }
@@ -158,11 +170,9 @@ fun AppNavHost(
                 onNavigateBack = { navController.popBackStack() },
                 onCreateTemplate = { navController.navigate(AppRoute.CreateTemplate()) },
                 onDeleteTemplate = { template ->
-                    scope.launch(Dispatchers.IO) {
-                        runCatching {
-                            binderViewModel.updateTemplates { current ->
-                                current.filterNot { it.templateName == template.templateName }
-                            }
+                    withContext(Dispatchers.IO) {
+                        binderViewModel.updateTemplatesResult { current ->
+                            current.filterNot { it.templateName == template.templateName }
                         }
                     }
                 },

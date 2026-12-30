@@ -45,10 +45,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +102,9 @@ fun AppDetailScreen(
     val appTemplates = templates.filter { packageName in (it.applyToApp ?: emptyList()) }
     val availableTemplates = templates.filter { packageName !in (it.applyToApp ?: emptyList()) }
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val updateFailedMessage = stringResource(R.string.template_update_failed)
+    val undoLabel = stringResource(R.string.undo)
     val overview by produceState<AppDetailOverview?>(
         initialValue = null,
         key1 = packageName,
@@ -128,6 +136,7 @@ fun AppDetailScreen(
                 onNavigateBack = onNavigateBack,
             )
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { paddingValues ->
         LazyColumn(
             modifier = Modifier
@@ -160,17 +169,47 @@ fun AppDetailScreen(
                 }
             } else {
                 items(appTemplates, key = { it.templateName }) { template ->
+                    val removedMessage = stringResource(
+                        R.string.template_removed_from_app,
+                        template.templateName,
+                    )
                     AppliedTemplateCard(
                         template = template,
                         onClick = { onEditTemplate(template) },
                         onRemove = {
-                            scope.launch(Dispatchers.IO) {
-                                updateTemplateApplyToApp(
-                                    binderViewModel = binderViewModel,
-                                    templateName = template.templateName,
-                                    packageName = packageName,
-                                    remove = true,
-                                )
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    updateTemplateApplyToApp(
+                                        binderViewModel = binderViewModel,
+                                        templateName = template.templateName,
+                                        packageName = packageName,
+                                        remove = true,
+                                    )
+                                }
+                                if (result.isFailure) {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    snackbarHostState.showSnackbar(updateFailedMessage)
+                                } else {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    val action = snackbarHostState.showSnackbar(
+                                        message = removedMessage,
+                                        actionLabel = undoLabel,
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                    if (action == SnackbarResult.ActionPerformed) {
+                                        val undoResult = withContext(Dispatchers.IO) {
+                                            updateTemplateApplyToApp(
+                                                binderViewModel = binderViewModel,
+                                                templateName = template.templateName,
+                                                packageName = packageName,
+                                                remove = false,
+                                            )
+                                        }
+                                        if (undoResult.isFailure) {
+                                            snackbarHostState.showSnackbar(updateFailedMessage)
+                                        }
+                                    }
+                                }
                             }
                         },
                     )
@@ -226,13 +265,19 @@ fun AppDetailScreen(
                     AvailableTemplateCard(
                         template = template,
                         onAdd = {
-                            scope.launch(Dispatchers.IO) {
-                                updateTemplateApplyToApp(
-                                    binderViewModel = binderViewModel,
-                                    templateName = template.templateName,
-                                    packageName = packageName,
-                                    remove = false,
-                                )
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    updateTemplateApplyToApp(
+                                        binderViewModel = binderViewModel,
+                                        templateName = template.templateName,
+                                        packageName = packageName,
+                                        remove = false,
+                                    )
+                                }
+                                if (result.isFailure) {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    snackbarHostState.showSnackbar(updateFailedMessage)
+                                }
                             }
                         },
                     )
@@ -247,22 +292,18 @@ private fun updateTemplateApplyToApp(
     templateName: String,
     packageName: String,
     remove: Boolean,
-) {
-    runCatching {
-        binderViewModel.updateTemplates { current ->
-            current.map { template ->
-                if (template.templateName != templateName) {
-                    template
-                } else {
-                    val currentPackages = template.applyToApp?.toMutableList() ?: mutableListOf()
-                    if (remove) {
-                        currentPackages.remove(packageName)
-                    } else if (packageName !in currentPackages) {
-                        currentPackages.add(packageName)
-                    }
-                    template.copy(applyToApp = currentPackages.ifEmpty { null })
-                }
+): Result<Unit> = binderViewModel.updateTemplatesResult { current ->
+    current.map { template ->
+        if (template.templateName != templateName) {
+            template
+        } else {
+            val currentPackages = template.applyToApp?.toMutableList() ?: mutableListOf()
+            if (remove) {
+                currentPackages.remove(packageName)
+            } else if (packageName !in currentPackages) {
+                currentPackages.add(packageName)
             }
+            template.copy(applyToApp = currentPackages.ifEmpty { null })
         }
     }
 }

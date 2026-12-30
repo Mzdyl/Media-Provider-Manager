@@ -28,15 +28,12 @@ import android.util.SparseArray
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import me.gm.cleaner.plugin.BuildConfig
 import me.gm.cleaner.plugin.IManagerService
 import me.gm.cleaner.plugin.IMediaChangeObserver
@@ -57,6 +54,9 @@ class BinderViewModel @Inject constructor(
 
     private val _connectionGeneration = MutableStateFlow(0)
     val connectionGeneration: StateFlow<Int> = _connectionGeneration.asStateFlow()
+
+    private val _isConnected = MutableStateFlow(false)
+    val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
     private val deathRecipient = IBinder.DeathRecipient {
         Log.w(tag, "Remote binder died, invalidating cache")
@@ -133,6 +133,9 @@ class BinderViewModel @Inject constructor(
                 shouldClearSpCache = previousBinder != null
                 shouldNotifyGeneration = true
             }
+            if (acquired == null) {
+                _isConnected.value = false
+            }
             Log.d(tag, "After refreshBinder: binderQueried=$binderQueried, _binder=${_binder != null}")
         }
         if (shouldClearSpCache) {
@@ -141,6 +144,20 @@ class BinderViewModel @Inject constructor(
         if (shouldNotifyGeneration) {
             _connectionGeneration.update { it + 1 }
         }
+    }
+
+    /**
+     * Refresh the binder connection, verify module compatibility, and reload cached SP state.
+     * Must be called on a background thread.
+     */
+    fun refreshAndReload(): Boolean {
+        refreshBinder()
+        val connected = pingBinder()
+        if (connected) {
+            readTemplateSp()
+            readRootSp()
+        }
+        return connected
     }
 
     private val service: IManagerService?
@@ -163,6 +180,7 @@ class BinderViewModel @Inject constructor(
             _binder = null
             _service = null
         }
+        _isConnected.value = false
         if (clearSpCache) {
             clearRemoteSpCache()
         }
@@ -189,7 +207,10 @@ class BinderViewModel @Inject constructor(
         operation: String,
         block: IManagerService.() -> T
     ): T? {
-        val remoteService = service ?: return null
+        val remoteService = service ?: run {
+            _isConnected.value = false
+            return null
+        }
         return try {
             remoteService.block()
         } catch (e: DeadObjectException) {
@@ -231,9 +252,13 @@ class BinderViewModel @Inject constructor(
         _remoteSpCacheLiveData.postValue(copy)
     }
 
-    fun pingBinder(): Boolean = serviceCall("checkModuleApi") {
-        xposedApiVersion == BuildConfig.XPOSED_API_VERSION && moduleVersion > 0
-    } == true
+    fun pingBinder(): Boolean {
+        val connected = serviceCall("checkModuleApi") {
+            xposedApiVersion == BuildConfig.XPOSED_API_VERSION && moduleVersion > 0
+        } == true
+        _isConnected.value = connected
+        return connected
+    }
 
     val moduleVersion: Int
         get() = serviceCall("getModuleVersion") { moduleVersion } ?: 0
@@ -262,7 +287,10 @@ class BinderViewModel @Inject constructor(
                 return@synchronized Result.success(Unit)
             }
             val remoteService = service
-                ?: return@synchronized Result.failure(IllegalStateException("Service unavailable"))
+                ?: run {
+                    _isConnected.value = false
+                    return@synchronized Result.failure(IllegalStateException("Service unavailable"))
+                }
             try {
                 remoteService.writeSp(who, what)
                 updateRemoteSpCache(who, what)
@@ -286,9 +314,7 @@ class BinderViewModel @Inject constructor(
             }
         }
 
-    fun writeSp(who: Int, what: String) {
-        writeSpResult(who, what)
-    }
+    fun writeSp(who: Int, what: String): Result<Unit> = writeSpResult(who, what)
 
     /** Serialize read/modify/write and report remote failures to the editor. */
     fun updateTemplates(transform: (List<Template>) -> List<Template>) {
@@ -299,7 +325,10 @@ class BinderViewModel @Inject constructor(
                 remoteService.writeSp(TEMPLATE_PREFERENCES, json)
                 updateRemoteSpCache(TEMPLATE_PREFERENCES, json)
             }
-            val remoteService = service ?: error("Module service is unavailable")
+            val remoteService = service ?: run {
+                _isConnected.value = false
+                error("Module service is unavailable")
+            }
             try {
                 executeWith(remoteService)
             } catch (e: DeadObjectException) {
@@ -319,18 +348,13 @@ class BinderViewModel @Inject constructor(
         }
     }
 
+    fun updateTemplatesResult(transform: (List<Template>) -> List<Template>): Result<Unit> =
+        runCatching { updateTemplates(transform) }
+
     fun readRootSp(): String? = readSp(ROOT_PREFERENCES)
     fun readTemplateSp(): String? = readSp(TEMPLATE_PREFERENCES)
-    fun writeRootSp(what: String) = writeSp(ROOT_PREFERENCES, what)
-    fun writeTemplateSp(what: String) = writeSp(TEMPLATE_PREFERENCES, what)
-
-    fun writeRootSpAsync(what: String) {
-        viewModelScope.launch(Dispatchers.IO) { writeRootSp(what) }
-    }
-
-    fun writeTemplateSpAsync(what: String) {
-        viewModelScope.launch(Dispatchers.IO) { writeTemplateSp(what) }
-    }
+    fun writeRootSp(what: String): Result<Unit> = writeSpResult(ROOT_PREFERENCES, what)
+    fun writeTemplateSp(what: String): Result<Unit> = writeSpResult(TEMPLATE_PREFERENCES, what)
 
     fun recordStorageStatus(): String = serviceCall("getRecordStorageStatus") { recordStorageStatus }
         ?: "{\"state\":\"error\"}"

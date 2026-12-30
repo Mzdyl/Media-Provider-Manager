@@ -1,6 +1,5 @@
 package me.gm.cleaner.plugin.ui.screens.templates
 
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,6 +26,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,13 +63,16 @@ fun TemplatesScreen(
     binderViewModel: BinderViewModel,
     onNavigateBack: () -> Unit,
     onCreateTemplate: () -> Unit,
-    onDeleteTemplate: (Template) -> Unit,
+    onDeleteTemplate: suspend (Template) -> Result<Unit>,
     onEditTemplate: (Template) -> Unit,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var templatePendingDelete by remember { mutableStateOf<Template?>(null) }
     var isCleaning by remember { mutableStateOf(false) }
+    val cleanedMessage = stringResource(R.string.uninstalled_apps_cleaned)
+    val cleanFailedMessage = stringResource(R.string.clean_uninstalled_apps_failed)
+    val deleteFailedMessage = stringResource(R.string.template_delete_failed)
 
     val hasAssignedApps = remember(templates) {
         templates.any { !it.applyToApp.isNullOrEmpty() }
@@ -117,6 +121,7 @@ fun TemplatesScreen(
                 Icon(Icons.Default.Add, contentDescription = stringResource(R.string.create_template_title))
             }
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { paddingValues ->
         if (templates.isEmpty()) {
             Column(
@@ -165,26 +170,21 @@ fun TemplatesScreen(
                                         val orphans = uninstalledPackages
                                         scope.launch {
                                             val result = withContext(Dispatchers.IO) {
-                                                runCatching {
-                                                    binderViewModel.updateTemplates { current ->
-                                                        current.map { template ->
-                                                            val filtered = template.applyToApp
-                                                                ?.filterNot { it in orphans }
-                                                            template.copy(
-                                                                applyToApp = filtered?.ifEmpty { null },
-                                                            )
-                                                        }
+                                                binderViewModel.updateTemplatesResult { current ->
+                                                    current.map { template ->
+                                                        val filtered = template.applyToApp
+                                                            ?.filterNot { it in orphans }
+                                                        template.copy(
+                                                            applyToApp = filtered?.ifEmpty { null },
+                                                        )
                                                     }
                                                 }
                                             }
                                             isCleaning = false
-                                            if (result.isSuccess) {
-                                                Toast.makeText(
-                                                    context,
-                                                    R.string.uninstalled_apps_cleaned,
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                            }
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                            snackbarHostState.showSnackbar(
+                                                if (result.isSuccess) cleanedMessage else cleanFailedMessage,
+                                            )
                                         }
                                     },
                                     leadingIcon = {
@@ -218,14 +218,34 @@ fun TemplatesScreen(
     }
 
     templatePendingDelete?.let { template ->
+        val appliedAppCount = template.applyToApp.orEmpty().size
         AlertDialog(
             onDismissRequest = { templatePendingDelete = null },
             title = { Text(stringResource(R.string.delete_template_title)) },
-            text = { Text(stringResource(R.string.delete_template_message, template.templateName)) },
+            text = {
+                Text(
+                    if (appliedAppCount > 0) {
+                        stringResource(
+                            R.string.delete_template_message_with_apps,
+                            template.templateName,
+                            appliedAppCount,
+                        )
+                    } else {
+                        stringResource(R.string.delete_template_message, template.templateName)
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    onDeleteTemplate(template)
+                    val target = template
                     templatePendingDelete = null
+                    scope.launch {
+                        val result = onDeleteTemplate(target)
+                        if (result.isFailure) {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(deleteFailedMessage)
+                        }
+                    }
                 }) {
                     Text(stringResource(R.string.delete))
                 }

@@ -79,6 +79,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.R
 import me.gm.cleaner.plugin.model.FilterPathDisplay
+import me.gm.cleaner.plugin.model.FilterPathValidator
+import me.gm.cleaner.plugin.model.ManualPathValidation
 import me.gm.cleaner.plugin.model.Template
 import me.gm.cleaner.plugin.model.TemplateEditor
 import me.gm.cleaner.plugin.ui.components.AppIcon
@@ -423,6 +425,9 @@ fun CreateTemplateScreen(
     }
 
     if (pathEditorOpen) {
+        val pathValidation = FilterPathValidator.validateManualPath(pathInput)
+        val isPathError = pathValidation == ManualPathValidation.NOT_ABSOLUTE ||
+            pathValidation == ManualPathValidation.ROOT_NOT_ALLOWED
         AlertDialog(
             onDismissRequest = { pathEditorOpen = false },
             title = { Text(stringResource(R.string.edit_path)) },
@@ -433,15 +438,33 @@ fun CreateTemplateScreen(
                         onValueChange = { pathInput = it },
                         label = { Text(stringResource(R.string.absolute_path)) },
                         singleLine = true,
-                        isError = pathInput.isNotEmpty() && !pathInput.startsWith("/"),
+                        isError = isPathError,
                     )
+                    when (pathValidation) {
+                        ManualPathValidation.NOT_ABSOLUTE -> {
+                            Text(
+                                text = stringResource(R.string.path_must_be_absolute),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        ManualPathValidation.ROOT_NOT_ALLOWED -> {
+                            Text(
+                                text = stringResource(R.string.path_root_not_allowed),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        ManualPathValidation.EMPTY,
+                        ManualPathValidation.VALID -> Unit
+                    }
                     Text(stringResource(R.string.path_exact_hint), style = MaterialTheme.typography.bodySmall)
                     PathCharacterWarning(pathInput)
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = pathInput.startsWith("/") && !isSaving,
+                    enabled = pathValidation == ManualPathValidation.VALID && !isSaving,
                     onClick = {
                         selectedFilterPaths = (selectedFilterPaths.filterNot { it == editingPath } + pathInput)
                             .distinct().sorted()
