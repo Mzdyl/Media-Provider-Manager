@@ -62,7 +62,10 @@ object L {
     
     // Minimum log level based on build type
     private val minLogLevel: Int = if (BuildConfig.DEBUG) VERBOSE else ERROR
-    
+
+    @Volatile
+    internal var debugOverride: Boolean? = null
+
     // Debounce settings
     private const val DEFAULT_DEBOUNCE_MS = 1000L
     private const val MAX_CACHE_SIZE = 100
@@ -77,13 +80,20 @@ object L {
      */
     @JvmStatic
     val isDebug: Boolean
-        get() = BuildConfig.DEBUG
+        get() = debugOverride ?: BuildConfig.DEBUG
     
     /**
      * Check if a specific log level is enabled
      */
     @JvmStatic
-    fun isLoggable(level: Int): Boolean = level >= minLogLevel
+    fun isLoggable(level: Int): Boolean {
+        val effectiveMinLevel = when (debugOverride) {
+            true -> VERBOSE
+            false -> ERROR
+            null -> minLogLevel
+        }
+        return level >= effectiveMinLevel
+    }
     
     /**
      * Log a debug message. Only outputs in DEBUG builds.

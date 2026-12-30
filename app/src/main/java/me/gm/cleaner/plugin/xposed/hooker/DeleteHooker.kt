@@ -43,16 +43,15 @@ class DeleteHooker(private val service: ManagerService) : Hooker, MediaProviderH
     }
 
     private fun recordDelete(param: Chain) {
-        if (!service.recordingEnabled || param.isFuseThread || param.isSystemCallingPackage) {
+        if (!service.recordingEnabled || param.isFuseThread) {
             return
         }
-        val callingPackage = param.callingPackage
-        if (callingPackage.isEmpty()) return
+        val callingPackage = param.resolveNonSystemCallingPackage() ?: return
 
         /** ARGUMENTS */
         val uri = param.args[0] as? Uri ?: return
         val extras = param.args[1] as? Bundle ?: Bundle.EMPTY
-        dlog("deleteInternal called: uri=$uri, callingPackage=$callingPackage")
+        dlog { "deleteInternal called: uri=$uri, callingPackage=$callingPackage" }
         val userWhere: String? = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 extras.getString(QUERY_ARG_SQL_SELECTION)
@@ -60,7 +59,7 @@ class DeleteHooker(private val service: ManagerService) : Hooker, MediaProviderH
                 param.args[1] as? String
             }
         } catch (t: Throwable) {
-            dlog("Error getting userWhere: $t")
+            dlog { "Error getting userWhere: $t" }
             null
         }
         val userWhereArgs: Array<String>? = try {
@@ -70,7 +69,7 @@ class DeleteHooker(private val service: ManagerService) : Hooker, MediaProviderH
                 (param.args[2] as? Array<*>)?.mapNotNull { it as? String }?.toTypedArray()
             }
         } catch (t: Throwable) {
-            dlog("Error getting userWhereArgs: $t")
+            dlog { "Error getting userWhereArgs: $t" }
             null
         }
 
@@ -78,10 +77,10 @@ class DeleteHooker(private val service: ManagerService) : Hooker, MediaProviderH
         val match = try {
             param.matchUri(uri, param.isCallingPackageAllowedHidden)
         } catch (t: Throwable) {
-            dlog("Error matching URI: $t")
+            dlog { "Error matching URI: $t" }
             return
         }
-        dlog("Matched table: $match")
+        dlog { "Matched table: $match" }
         val data = mutableListOf<String>()
         val mimeType = mutableListOf<String>()
         var hasMore = false
@@ -108,7 +107,7 @@ class DeleteHooker(private val service: ManagerService) : Hooker, MediaProviderH
                 val helper = try {
                     Reflection.callMethod(param.provider, "getDatabaseForUri", uri)
                 } catch (t: Throwable) {
-                    dlog("Error calling getDatabaseForUri in DeleteHooker: $t")
+                    dlog { "Error calling getDatabaseForUri in DeleteHooker: $t" }
                     null
                 }
                 if (helper == null) return

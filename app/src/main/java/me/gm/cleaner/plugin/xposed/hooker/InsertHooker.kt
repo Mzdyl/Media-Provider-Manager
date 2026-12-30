@@ -48,38 +48,38 @@ class InsertHooker(private val service: ManagerService) : Hooker, MediaProviderH
     }
 
     private fun handleInsert(param: Chain): Boolean {
-        if (param.isFuseThread || param.isSystemCallingPackage) {
+        if (param.isFuseThread) {
             return false
         }
+        val callingPackage = param.resolveNonSystemCallingPackage() ?: return false
         /** ARGUMENTS */
-        dlog("insertFile called. Args size: ${param.args.size}")
-        param.args.forEachIndexed { index, arg ->
-            dlog("arg[$index]: ${arg?.javaClass?.name} = $arg")
+        if (L.isDebug) {
+            dlog("insertFile called. Args size: ${param.args.size}")
+            param.args.forEachIndexed { index, arg ->
+                dlog("arg[$index]: ${arg?.javaClass?.name} = $arg")
+            }
         }
 
         val match = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) param.args[2] else param.args[1]
         } catch (t: Throwable) {
-            dlog("Error getting match arg: $t")
+            dlog { "Error getting match arg: $t" }
             null
         } as? Int ?: return false
 
         val uri = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) param.args[3] else param.args[2]
         } catch (t: Throwable) {
-            dlog("Error getting uri arg: $t")
+            dlog { "Error getting uri arg: $t" }
             null
         } as? Uri ?: return false
 
         val values = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) param.args[5] else param.args[3]
         } catch (t: Throwable) {
-            dlog("Error getting values arg: $t")
+            dlog { "Error getting values arg: $t" }
             null
         } as? ContentValues ?: return false
-
-        val callingPackage = param.callingPackage
-        if (callingPackage.isEmpty()) return false
 
         val filteredTemplates = service.ruleSp.templates.getFilteredTemplates("insert", callingPackage)
         val recordingEnabled = service.recordingEnabled
@@ -90,7 +90,7 @@ class InsertHooker(private val service: ManagerService) : Hooker, MediaProviderH
         val inspectionValues = ContentValues(values)
         val relativePath = inspectionValues.getAsString(MediaStore.MediaColumns.RELATIVE_PATH)
         if (isAndroidDataOperation(relativePath)) {
-            dlog("Skipping Android/data directory operation: $relativePath")
+            dlog { "Skipping Android/data directory operation: $relativePath" }
             return false
         }
 
@@ -267,7 +267,7 @@ class InsertHooker(private val service: ManagerService) : Hooker, MediaProviderH
             } catch (t: Throwable) {
                 // Android 16 compatibility: If internal methods fail or behave differently,
                 // return early to let the original implementation handle it
-                dlog("ensureUniqueFileColumns failed, letting original implementation handle: $t")
+                dlog { "ensureUniqueFileColumns failed, letting original implementation handle: $t" }
                 return
             }
         } else {

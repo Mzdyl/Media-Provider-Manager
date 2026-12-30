@@ -82,20 +82,21 @@ class QueryHooker(
     }
 
     private fun prepareQuery(param: Chain): PreparedQuery? {
-        if (param.args.size < 4 || param.isFuseThread || param.isSystemCallingPackage) return null
+        if (param.args.size < 4 || param.isFuseThread) return null
+        val callingPackage = param.resolveNonSystemCallingPackage() ?: return null
 
         val uri = param.args[0] as? Uri ?: return null
-        val projection = (param.args[1] as? Array<*>)
-            ?.mapNotNull { it as? String }
-            ?.toTypedArray()
         val queryArgs = param.args[2] as? Bundle ?: Bundle.EMPTY
         val signal = param.args[3] as? CancellationSignal
-        val callingPackage = param.callingPackage
-        if (callingPackage.isEmpty()) return null
 
         // The module's own client channel is rare and needs the resolved arguments.
         if (isClientQuery(callingPackage, uri)) {
-            return ClientQuery(handleClientQuery(projection, resolveQueryArgs(param, uri, queryArgs, callingPackage)))
+            return ClientQuery(
+                handleClientQuery(
+                    extractProjection(param.args[1]),
+                    resolveQueryArgs(param, uri, queryArgs, callingPackage),
+                )
+            )
         }
 
         // Fast-path exit when neither rules nor recording apply: zero reflection and zero breaker work.
@@ -129,7 +130,7 @@ class QueryHooker(
         val table = try {
             param.matchUri(uri, param.isCallingPackageAllowedHidden)
         } catch (t: Throwable) {
-            dlog("Skipping query hook because matchUri failed for $uri: $t")
+            dlog { "Skipping query hook because matchUri failed for $uri: $t" }
             return null
         }
 
@@ -161,7 +162,9 @@ class QueryHooker(
                     L.e("QueryHooker", "Failed to record blocked virtual image query", t)
                 }
             }
-            return ClientQuery(MatrixCursor(projection ?: arrayOf(FileColumns._ID, FileColumns.DATA)))
+            return ClientQuery(
+                MatrixCursor(extractProjection(param.args[1]) ?: arrayOf(FileColumns._ID, FileColumns.DATA))
+            )
         }
 
         val sqlFilter = QueryFilter.build(templates, table)
@@ -188,7 +191,7 @@ class QueryHooker(
                         filteredQueryArgs,
                     )
                 }.onFailure { t ->
-                    dlog("Unable to recover abusive selection before merging query filter: $t")
+                    dlog { "Unable to recover abusive selection before merging query filter: $t" }
                 }
             }
             val mergedSelection = QueryFilter.merge(
@@ -261,7 +264,7 @@ class QueryHooker(
                 Reflection.callStaticMethod(databaseUtilsClass, "recoverAbusiveSelection", query)
             }
         } catch (t: Throwable) {
-            dlog("Unable to normalize auxiliary query arguments: $t")
+            dlog { "Unable to normalize auxiliary query arguments: $t" }
         }
         return query
     }
@@ -353,7 +356,7 @@ class QueryHooker(
         val helper = try {
             Reflection.callMethod(param.provider, "getDatabaseForUri", state.uri)
         } catch (t: Throwable) {
-            dlog("Unable to resolve database for auxiliary query: $t")
+            dlog { "Unable to resolve database for auxiliary query: $t" }
             return null
         }
         val query = resolveQueryArgs(param, state.uri, state.rawQueryArgs, state.callingPackage)
@@ -417,10 +420,10 @@ class QueryHooker(
                 )
             } as Cursor
         } catch (e: OperationCanceledException) {
-            dlog("Auxiliary query cancelled: $e")
+            dlog { "Auxiliary query cancelled: $e" }
             return null
         } catch (t: Throwable) {
-            dlog("Auxiliary query failed: $t")
+            dlog { "Auxiliary query failed: $t" }
             return null
         }
 
@@ -515,6 +518,11 @@ class QueryHooker(
         private const val TYPE_QUERY = 0
         private const val MATCH_NONE = 0
         private const val CACHE_LIMIT = 256
+
+        internal fun extractProjection(arg: Any?): Array<String>? =
+            (arg as? Array<*>)
+                ?.mapNotNull { it as? String }
+                ?.toTypedArray()
     }
 
     private val targetSdkCache = ConcurrentHashMap<String, Int>()
