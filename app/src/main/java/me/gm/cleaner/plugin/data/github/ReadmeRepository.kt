@@ -16,6 +16,7 @@
 
 package me.gm.cleaner.plugin.data.github
 
+import me.gm.cleaner.plugin.util.L
 import java.io.IOException
 import javax.inject.Inject
 
@@ -40,10 +41,17 @@ class ReadmeRepository @Inject constructor(
             if (!response.isSuccessful) {
                 throw IOException("HTTP ${response.code()}")
             }
-            response.body() ?: throw IOException("HTTP ${response.code()}")
+            response.body()?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Empty response body (HTTP ${response.code()})")
         }
         if (remoteResult.isSuccess) {
             return remoteResult
+        }
+        remoteResult.exceptionOrNull()?.let { remoteError ->
+            L.w(
+                "ReadmeRepository",
+                "Remote README fetch failed (${remoteError.javaClass.simpleName}: ${remoteError.message}); falling back to bundled asset",
+            )
         }
         val assetName = if (isZh) ASSET_ZH else ASSET_EN
         return runCatching {

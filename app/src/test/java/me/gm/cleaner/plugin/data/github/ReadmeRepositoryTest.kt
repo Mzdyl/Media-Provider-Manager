@@ -164,6 +164,25 @@ class ReadmeRepositoryTest {
         assertEquals(listOf(assetError), result.exceptionOrNull()?.suppressed?.toList())
     }
 
+    @Test
+    fun blankRemoteBodyFallsBackToBundledAsset() {
+        val repository = ReadmeRepository(
+            service = FakeReadmeService(
+                enCall = FakeCall { Response.success("   ") },
+                zhCall = FakeCall { Response.success("") },
+            ),
+            fallbackProvider = ReadmeFallbackProvider { assetName -> "fallback:$assetName" },
+        )
+
+        val enResult = repository.getRawReadme("en-US")
+        val zhResult = repository.getRawReadme("zh-CN")
+
+        assertTrue(enResult.isSuccess)
+        assertEquals("fallback:README.md", enResult.getOrNull())
+        assertTrue(zhResult.isSuccess)
+        assertEquals("fallback:README_zh-CN.md", zhResult.getOrNull())
+    }
+
     private class FakeReadmeService(
         private val enCall: Call<String>,
         private val zhCall: Call<String>,
