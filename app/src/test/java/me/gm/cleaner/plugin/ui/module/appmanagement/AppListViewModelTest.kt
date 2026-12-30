@@ -49,13 +49,13 @@ class AppListViewModelTest {
         queryText: String = "",
         isHideSystemApp: Boolean = false,
         sortBy: Int = SORT_BY_APP_NAME,
-        ruleCount: Boolean = true,
+        isConfiguredOnly: Boolean = false,
     ) = AppListFilterState(
         isSearching = isSearching,
         queryText = queryText,
         isHideSystemApp = isHideSystemApp,
         sortBy = sortBy,
-        ruleCount = ruleCount,
+        isConfiguredOnly = isConfiguredOnly,
     )
 
     private fun legacyTwoPassSort(
@@ -68,8 +68,8 @@ class AppListViewModelTest {
             SORT_BY_UPDATE_TIME -> sequence.sortedBy { -it.packageInfo.lastUpdateTime }
             else -> throw IllegalArgumentException()
         }
-        if (filters.ruleCount) {
-            sequence = sequence.sortedBy { -it.ruleCount }
+        if (filters.isConfiguredOnly) {
+            sequence = sequence.filter { it.ruleCount > 0 }
         }
         return sequence.toList()
     }
@@ -87,10 +87,10 @@ class AppListViewModelTest {
         )
 
         for (sortBy in listOf(SORT_BY_APP_NAME, SORT_BY_UPDATE_TIME)) {
-            for (ruleCount in listOf(true, false)) {
-                val filters = defaultFilters(sortBy = sortBy, ruleCount = ruleCount)
+            for (configuredOnly in listOf(true, false)) {
+                val filters = defaultFilters(sortBy = sortBy, isConfiguredOnly = configuredOnly)
                 assertEquals(
-                    "Mismatch for sortBy=$sortBy ruleCount=$ruleCount",
+                    "Mismatch for sortBy=$sortBy isConfiguredOnly=$configuredOnly",
                     legacyTwoPassSort(input, filters),
                     transformAppList(input, filters),
                 )
