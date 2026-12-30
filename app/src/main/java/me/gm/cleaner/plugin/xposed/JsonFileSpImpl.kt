@@ -16,6 +16,7 @@
 
 package me.gm.cleaner.plugin.xposed
 
+import android.content.SharedPreferences
 import android.util.AtomicFile
 import me.gm.cleaner.plugin.dao.JsonSharedPreferencesImpl
 import me.gm.cleaner.plugin.dao.SharedPreferencesWrapper
@@ -27,22 +28,66 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 
-open class JsonFileSpImpl(src: File) : SharedPreferencesWrapper() {
-    val file: File = src
-    private val atomicFile = AtomicFile(file)
+open class JsonFileSpImpl internal constructor(
+    val file: File,
+    private val storage: FileStorage,
+    eagerRead: Boolean = true,
+    private val delegateFactory: ((String?) -> SharedPreferences)? = null,
+) : SharedPreferencesWrapper() {
+    internal interface FileStorage {
+        @Throws(IOException::class)
+        fun readText(): String
+
+        @Throws(IOException::class)
+        fun writeText(content: String)
+    }
+
+    private class AtomicFileStorage(private val file: File) : FileStorage {
+        private val atomicFile = AtomicFile(file)
+
+        override fun readText(): String =
+            atomicFile.openRead().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+
+        override fun writeText(content: String) {
+            var output = atomicFile.startWrite()
+            try {
+                output.write(content.toByteArray(StandardCharsets.UTF_8))
+                atomicFile.finishWrite(output)
+                output = null
+            } catch (t: Throwable) {
+                output?.let { atomicFile.failWrite(it) }
+                throw IOException("Failed to atomically write ${file.path}", t)
+            }
+        }
+    }
+
+    constructor(src: File) : this(src, AtomicFileStorage(src), eagerRead = true)
+
+    protected val writeLock = Any()
 
     @Volatile
     protected var contentCache: String? = null
 
+    private var lastReadErrorKey: String? = null
+
     init {
-        delegate = JsonSharedPreferencesImpl()
-        read()
+        delegate = createDelegate(null)
+        if (eagerRead) {
+            read()
+        }
     }
+
+    private fun createDelegate(content: String?): SharedPreferences =
+        delegateFactory?.invoke(content) ?: parseDelegate(content)
 
     protected open fun validateContent(what: String) {
         // Legacy installs can have an empty file, which read() treats as defaults.
         // Accept that same representation when restoring settings through Binder.
         if (what.isNotEmpty()) JSONObject(what)
+    }
+
+    protected open fun onContentLoadedLocked(content: String) {
+        // Subclasses can publish derived snapshots atomically under writeLock.
     }
 
     private fun parseDelegate(content: String?): JsonSharedPreferencesImpl {
@@ -59,62 +104,76 @@ open class JsonFileSpImpl(src: File) : SharedPreferencesWrapper() {
         }
     }
 
-    @Synchronized
+    private fun errorKey(e: IOException): String = "${e.javaClass.name}:${e.message.orEmpty()}"
+
     fun read(): String {
         contentCache?.let { return it }
-        return try {
-            val content = atomicFile.openRead().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-            contentCache = content
-            delegate = parseDelegate(content)
-            content
-        } catch (_: FileNotFoundException) {
-            contentCache = ""
-            delegate = parseDelegate("")
-            ""
-        } catch (e: IOException) {
-            // Do not poison contentCache on transient I/O errors such as Direct Boot ENOKEY.
-            L.e("Failed to read ${file.path}", e)
-            ""
+        synchronized(writeLock) {
+            contentCache?.let { return it }
+            return try {
+                val content = storage.readText()
+                publishLoadedLocked(content)
+                content
+            } catch (_: FileNotFoundException) {
+                publishLoadedLocked("")
+                ""
+            } catch (e: IOException) {
+                // Do not poison contentCache on transient I/O errors such as Direct Boot ENOKEY.
+                // Deduplicate identical error logs until the failure clears or changes.
+                val key = errorKey(e)
+                if (lastReadErrorKey != key) {
+                    lastReadErrorKey = key
+                    L.e("Failed to read ${file.path}", e)
+                }
+                ""
+            }
         }
     }
 
-    @Synchronized
     fun readOrThrow(): String {
         contentCache?.let { return it }
-        return try {
-            val content = atomicFile.openRead().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-            contentCache = content
-            delegate = parseDelegate(content)
-            content
-        } catch (_: FileNotFoundException) {
-            contentCache = ""
-            delegate = parseDelegate("")
-            ""
-        } catch (e: IOException) {
-            L.e("Failed to read ${file.path}", e)
-            throw IllegalStateException("Unable to read ${file.name}", e)
+        synchronized(writeLock) {
+            contentCache?.let { return it }
+            return try {
+                val content = storage.readText()
+                publishLoadedLocked(content)
+                content
+            } catch (_: FileNotFoundException) {
+                publishLoadedLocked("")
+                ""
+            } catch (e: IOException) {
+                L.e("Failed to read ${file.path}", e)
+                throw IllegalStateException("Unable to read ${file.name}", e)
+            }
         }
     }
 
-    @Synchronized
+    private fun publishLoadedLocked(content: String) {
+        lastReadErrorKey = null
+        contentCache = content
+        delegate = createDelegate(content)
+        onContentLoadedLocked(content)
+    }
+
     protected fun writeVerified(what: String) {
-        var output = atomicFile.startWrite()
-        try {
-            output.write(what.toByteArray(StandardCharsets.UTF_8))
-            atomicFile.finishWrite(output)
-            output = null
-        } catch (t: Throwable) {
-            output?.let { atomicFile.failWrite(it) }
-            throw IOException("Failed to atomically write ${file.path}", t)
+        synchronized(writeLock) {
+            writeVerifiedLocked(what)
         }
-
-        contentCache = what
-        delegate = parseDelegate(what)
     }
 
-    @Synchronized
+    protected fun writeVerifiedLocked(what: String) {
+        storage.writeText(what)
+        lastReadErrorKey = null
+        contentCache = what
+        delegate = createDelegate(what)
+    }
+
     open fun write(what: String) {
         validateContent(what)
         writeVerified(what)
+    }
+
+    companion object {
+        internal fun defaultStorage(file: File): FileStorage = AtomicFileStorage(file)
     }
 }
