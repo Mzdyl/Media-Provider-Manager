@@ -1,5 +1,6 @@
 package me.gm.cleaner.plugin.xposed.util
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,5 +48,14 @@ class FileUtilsTest {
     fun rootOnlyContainsAbsolutePaths() {
         assertTrue(FileUtils.contains("/", "/storage/emulated/0/file.jpg"))
         assertFalse(FileUtils.contains("/", "relative/file.jpg"))
+    }
+
+    @Test
+    fun normalizePathResolvesRootVariants() {
+        assertEquals("/", FileUtils.normalizePath("/"))
+        assertEquals("/", FileUtils.normalizePath("///"))
+        assertEquals("/", FileUtils.normalizePath("/."))
+        assertEquals("/", FileUtils.normalizePath("/a/.."))
+        assertEquals("/storage/emulated/0/Pictures", FileUtils.normalizePath("/storage/emulated/0/Pictures/"))
     }
 }
