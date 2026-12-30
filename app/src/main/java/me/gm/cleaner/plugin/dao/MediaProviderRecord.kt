@@ -101,6 +101,11 @@ data class MediaProviderRecord(
     }
 }
 
+data class OperationUsageCount(
+    @ColumnInfo(name = "operation") val operation: Int,
+    @ColumnInfo(name = "usage_count") val count: Int,
+)
+
 @Dao
 interface MediaProviderRecordDao {
     @Query("SELECT * FROM UsageRecord WHERE id > (SELECT clear_before_id FROM RecordMaintenance WHERE id=1) AND time_millis BETWEEN (:start) AND (:end) AND operation IN (:operations) ORDER BY time_millis DESC, id DESC LIMIT 500")
@@ -108,6 +113,9 @@ interface MediaProviderRecordDao {
 
     @Query("SELECT MIN(2147483647, COALESCE(SUM(event_count), 0)) FROM UsageRecord WHERE id > (SELECT clear_before_id FROM RecordMaintenance WHERE id=1) AND package_name IN (:packageNames) AND operation = :operation AND time_millis >= :cutoff")
     fun packageUsageTimes(@MediaProviderOperation operation: Int, packageNames: Array<String>, cutoff: Long): Int
+
+    @Query("SELECT operation, MIN(2147483647, COALESCE(SUM(event_count), 0)) AS usage_count FROM UsageRecord WHERE id > (SELECT clear_before_id FROM RecordMaintenance WHERE id=1) AND package_name IN (:packageNames) AND operation IN (:operations) AND time_millis >= :cutoff GROUP BY operation")
+    fun packageUsageTimesBatch(@MediaProviderOperation operations: IntArray, packageNames: Array<String>, cutoff: Long): List<OperationUsageCount>
 }
 
 @Entity

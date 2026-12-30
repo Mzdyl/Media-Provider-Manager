@@ -56,7 +56,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.R
@@ -73,15 +76,50 @@ import me.gm.cleaner.plugin.ui.screens.templating.templateFilterPathSummary
 import me.gm.cleaner.plugin.ui.screens.templating.templateMediaTypeSummary
 import me.gm.cleaner.plugin.ui.screens.templating.templateOperationSummary
 
-private data class AppDetailOverview(
+internal data class AppDetailOverview(
     val packageInfo: PackageInfo?,
     val usageCounts: List<UsageCount>,
 )
 
-private data class UsageCount(
+internal data class UsageCount(
     val resourceId: Int,
     val count: Int,
 )
+
+internal val APP_DETAIL_USAGE_OPERATIONS = listOf(
+    OP_QUERY to R.string.query_times,
+    OP_INSERT to R.string.insert_times,
+    OP_DELETE to R.string.delete_times,
+)
+
+internal suspend fun loadAppDetailOverview(
+    packageName: String,
+    loadLocalPackageInfo: (String) -> PackageInfo?,
+    loadRemotePackageInfo: (String) -> PackageInfo?,
+    loadUsageTimesBatch: suspend (IntArray, List<String>) -> IntArray,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): AppDetailOverview = withContext(ioDispatcher) {
+    coroutineScope {
+        val packageInfoDeferred = async {
+            runCatching { loadLocalPackageInfo(packageName) }.getOrNull()
+                ?: loadRemotePackageInfo(packageName)
+        }
+        val operations = IntArray(APP_DETAIL_USAGE_OPERATIONS.size) { index ->
+            APP_DETAIL_USAGE_OPERATIONS[index].first
+        }
+        val usageCountsDeferred = async {
+            val counts = loadUsageTimesBatch(operations, listOf(packageName))
+            APP_DETAIL_USAGE_OPERATIONS.mapIndexedNotNull { index, (_, resId) ->
+                val count = counts.getOrElse(index) { 0 }
+                if (count == 0) null else UsageCount(resId, count)
+            }
+        }
+        AppDetailOverview(
+            packageInfo = packageInfoDeferred.await(),
+            usageCounts = usageCountsDeferred.await(),
+        )
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,25 +134,21 @@ fun AppDetailScreen(
 ) {
     val appTemplates = templates.filter { packageName in (it.applyToApp ?: emptyList()) }
     val availableTemplates = templates.filter { packageName !in (it.applyToApp ?: emptyList()) }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val overview by produceState<AppDetailOverview?>(
         initialValue = null,
         key1 = packageName,
         key2 = binderViewModel,
     ) {
-        value = withContext(Dispatchers.IO) {
-            AppDetailOverview(
-                packageInfo = binderViewModel.getPackageInfo(packageName),
-                usageCounts = listOf(
-                    OP_QUERY to R.string.query_times,
-                    OP_INSERT to R.string.insert_times,
-                    OP_DELETE to R.string.delete_times,
-                ).mapNotNull { (operation, resId) ->
-                    val count = binderViewModel.packageUsageTimes(operation, listOf(packageName))
-                    if (count == 0) null else UsageCount(resId, count)
-                },
-            )
-        }
+        value = loadAppDetailOverview(
+            packageName = packageName,
+            loadLocalPackageInfo = { pkg -> context.packageManager.getPackageInfo(pkg, 0) },
+            loadRemotePackageInfo = { pkg -> binderViewModel.getPackageInfo(pkg) },
+            loadUsageTimesBatch = { operations, packageNames ->
+                binderViewModel.packageUsageTimesBatch(operations, packageNames)
+            },
+        )
     }
     val packageInfo = overview?.packageInfo
     val usageTimes = overview?.usageCounts.orEmpty().map { usageCount ->
