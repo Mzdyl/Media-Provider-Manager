@@ -16,21 +16,31 @@
 
 package me.gm.cleaner.plugin.model
 
-import com.google.gson.Gson
-import com.google.gson.annotations.SerializedName
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import me.gm.cleaner.plugin.xposed.util.FileUtils
 import me.gm.cleaner.plugin.xposed.util.MimeUtils
 import java.util.concurrent.ConcurrentHashMap
 
+@Serializable
 data class Template(
-    @field:SerializedName("template_name") val templateName: String,
-    @field:SerializedName("hook_operation") val hookOperation: List<String>,
-    @field:SerializedName("apply_to_app") val applyToApp: List<String>?,
-    @field:SerializedName("permitted_media_types") val permittedMediaTypes: List<Int>?,
-    @field:SerializedName("filter_path") val filterPath: List<String>?,
+    @SerialName("template_name") val templateName: String,
+    @SerialName("hook_operation") val hookOperation: List<String>,
+    @SerialName("apply_to_app") val applyToApp: List<String>? = null,
+    @SerialName("permitted_media_types") val permittedMediaTypes: List<Int>? = null,
+    @SerialName("filter_path") val filterPath: List<String>? = null,
 ) {
     companion object {
-        val GSON: Gson = Gson()
+        @OptIn(ExperimentalSerializationApi::class)
+        internal val JSON: Json = Json {
+            ignoreUnknownKeys = true
+            explicitNulls = false
+        }
+
+        fun toJson(templates: List<Template>): String = JSON.encodeToString(templates)
     }
 }
 
@@ -50,7 +60,7 @@ class Templates(json: String?) {
 
     init {
         if (!json.isNullOrEmpty()) {
-            val parsed = Template.GSON.fromJson(json, Array<Template>::class.java)
+            val parsed = Template.JSON.decodeFromString<List<Template>?>(json)
                 ?: throw IllegalArgumentException("Template document must be a JSON array")
             parsed.forEach { template ->
                 require(template.templateName.isNotBlank()) { "Template name must not be blank" }
