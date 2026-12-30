@@ -17,24 +17,22 @@
 package me.gm.cleaner.plugin.dao
 
 import androidx.room.TypeConverter
-import com.google.gson.reflect.TypeToken
+import kotlinx.serialization.encodeToString
 import me.gm.cleaner.plugin.model.Template
 import java.lang.Character.MAX_RADIX
 import java.math.BigInteger
 
 object ListConverter {
-    // Cache TypeToken to avoid repeated object creation
-    private val stringListType = object : TypeToken<List<String>?>() {}.type
-
     @TypeConverter
     fun fromString(value: String?): List<String>? {
-        val list = Template.GSON.fromJson<List<String?>?>(value, stringListType) ?: return null
+        if (value.isNullOrBlank()) return null
+        val list = Template.JSON.decodeFromString<List<String?>?>(value) ?: return null
         val sanitized = list.filterNotNull()
         return sanitized.takeIf { it.isNotEmpty() && it.size == list.size }
     }
 
     @TypeConverter
-    fun listToString(list: List<String>?) = Template.GSON.toJson(list)
+    fun listToString(list: List<String>?): String = Template.JSON.encodeToString(list)
 
     @TypeConverter
     fun booleanListFromString(value: String): List<Boolean> {

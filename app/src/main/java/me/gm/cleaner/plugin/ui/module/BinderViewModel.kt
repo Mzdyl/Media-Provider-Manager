@@ -295,7 +295,7 @@ class BinderViewModel @Inject constructor(
         synchronized(spOperationLock) {
             fun executeWith(remoteService: IManagerService) {
                 val current = Templates(remoteService.readSp(TEMPLATE_PREFERENCES)).values
-                val json = Template.GSON.toJson(transform(current))
+                val json = Template.toJson(transform(current))
                 remoteService.writeSp(TEMPLATE_PREFERENCES, json)
                 updateRemoteSpCache(TEMPLATE_PREFERENCES, json)
             }

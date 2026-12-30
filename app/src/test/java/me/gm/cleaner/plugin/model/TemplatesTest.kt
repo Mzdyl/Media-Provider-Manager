@@ -2,6 +2,7 @@ package me.gm.cleaner.plugin.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -168,5 +169,80 @@ class TemplatesTest {
     fun rejectsMalformedDocuments() {
         assertThrows(RuntimeException::class.java) { Templates("not json") }
         assertThrows(IllegalArgumentException::class.java) { Templates("null") }
+    }
+
+    @Test
+    fun decodesOmittedOptionalFieldsAndIgnoresUnknownKeys() {
+        val templates = Templates(
+            """[
+                {
+                  "template_name": "legacy rule",
+                  "hook_operation": ["query", "insert"],
+                  "unknown_flag": true,
+                  "extra_metadata": {"version": 1}
+                }
+            ]""".trimIndent(),
+        )
+
+        assertEquals(1, templates.values.size)
+        val template = templates.values.single()
+        assertEquals("legacy rule", template.templateName)
+        assertEquals(listOf("query", "insert"), template.hookOperation)
+        assertNull(template.applyToApp)
+        assertNull(template.permittedMediaTypes)
+        assertNull(template.filterPath)
+    }
+
+    @Test
+    fun encodesSnakeCaseKeysAndOmitsNullOptionalFieldsLikeGson() {
+        val sparse = Template(
+            templateName = "sparse",
+            hookOperation = listOf("query"),
+            applyToApp = null,
+            permittedMediaTypes = null,
+            filterPath = null,
+        )
+        val full = Template(
+            templateName = "full",
+            hookOperation = listOf("query", "insert"),
+            applyToApp = listOf("com.example.app"),
+            permittedMediaTypes = listOf(1, 3),
+            filterPath = listOf("/storage/emulated/0/Pictures/Private"),
+        )
+
+        val encoded = Template.toJson(listOf(sparse, full))
+        assertEquals(
+            """[{"template_name":"sparse","hook_operation":["query"]},{"template_name":"full","hook_operation":["query","insert"],"apply_to_app":["com.example.app"],"permitted_media_types":[1,3],"filter_path":["/storage/emulated/0/Pictures/Private"]}]""",
+            encoded,
+        )
+        assertEquals(listOf(sparse, full), Templates(encoded).values)
+    }
+
+    @Test
+    fun decodesGsonFormattedJsonDocuments() {
+        val gsonJson =
+            """[{"template_name":"photos","hook_operation":["query"],"apply_to_app":["com.example.photos"],"permitted_media_types":[1],"filter_path":["/storage/emulated/0/DCIM/Private"]},{"template_name":"minimal","hook_operation":["insert"]}]"""
+        val templates = Templates(gsonJson)
+
+        assertEquals(
+            listOf(
+                Template(
+                    templateName = "photos",
+                    hookOperation = listOf("query"),
+                    applyToApp = listOf("com.example.photos"),
+                    permittedMediaTypes = listOf(1),
+                    filterPath = listOf("/storage/emulated/0/DCIM/Private"),
+                ),
+                Template(
+                    templateName = "minimal",
+                    hookOperation = listOf("insert"),
+                    applyToApp = null,
+                    permittedMediaTypes = null,
+                    filterPath = null,
+                ),
+            ),
+            templates.values,
+        )
+        assertEquals(gsonJson, Template.toJson(templates.values))
     }
 }

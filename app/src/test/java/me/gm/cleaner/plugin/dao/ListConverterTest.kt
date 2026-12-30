@@ -14,6 +14,15 @@ class ListConverterTest {
     }
 
     @Test
+    fun stringListEdgeCasesMatchLegacyGsonBehavior() {
+        assertNull(ListConverter.fromString(null))
+        assertNull(ListConverter.fromString(""))
+        assertNull(ListConverter.fromString("null"))
+        assertNull(ListConverter.fromString("[]"))
+        assertEquals("null", ListConverter.listToString(null))
+    }
+
+    @Test
     fun booleanListsRoundTripCompactEncoding() {
         listOf(
             emptyList(),
