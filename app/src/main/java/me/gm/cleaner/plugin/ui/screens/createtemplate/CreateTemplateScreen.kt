@@ -24,6 +24,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -71,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -88,7 +91,6 @@ import me.gm.cleaner.plugin.ui.components.SectionHeader
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
 import me.gm.cleaner.plugin.ui.screens.templating.hookOperationLabel
 import me.gm.cleaner.plugin.ui.screens.templating.mediaTypeLabel
-import me.gm.cleaner.plugin.util.collatorComparator
 
 private const val MEDIA_TYPE_PLAYLIST = 4
 
@@ -104,11 +106,19 @@ private val SUPPORTED_MEDIA_TYPES = listOf(
 )
 
 private data class PickableApp(
-    val packageName: String,
-    val label: String,
+    override val packageName: String,
+    override val label: String,
     val packageInfo: PackageInfo?,
-    val isSystemApp: Boolean,
-)
+    override val isSystemApp: Boolean,
+) : PickableAppItem
+
+private sealed interface TargetAppPickerState {
+    data object Loading : TargetAppPickerState
+    data class Loaded(
+        val apps: List<PickableApp>,
+        val isBinderOffline: Boolean,
+    ) : TargetAppPickerState
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -464,19 +474,25 @@ private fun TargetAppPickerDialog(
     onConfirm: (Set<String>) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
     var hideSystemApps by remember { mutableStateOf(true) }
     var draftSelection by remember(initialSelection) { mutableStateOf(initialSelection) }
+    var reloadTrigger by remember { mutableIntStateOf(0) }
+    var isRetrying by remember { mutableStateOf(false) }
 
-    val allApps by produceState<List<PickableApp>?>(
-        initialValue = null,
+    val pickerState by produceState<TargetAppPickerState>(
+        initialValue = TargetAppPickerState.Loading,
         key1 = binderViewModel,
         key2 = initialSelection,
+        key3 = reloadTrigger,
     ) {
+        value = TargetAppPickerState.Loading
         value = withContext(Dispatchers.IO) {
             val pm = context.packageManager
-            val installed = if (binderViewModel.pingBinder()) {
-                binderViewModel.getInstalledPackages(0)
+            val binderOnline = binderViewModel.pingBinder()
+            val installed = if (binderOnline) {
+                binderViewModel.getInstalledPackages()
             } else {
                 emptyList()
             }
@@ -504,20 +520,38 @@ private fun TargetAppPickerDialog(
                     )
                 }
             }
-            result.sortedWith(collatorComparator { it.label })
+            TargetAppPickerState.Loaded(
+                apps = TargetAppPickerFilter.sortByInitialSelection(result, initialSelection),
+                isBinderOffline = !binderOnline,
+            )
         }
     }
 
-    val filteredApps = remember(allApps, searchQuery, hideSystemApps, draftSelection) {
-        val list = allApps ?: return@remember emptyList()
-        val query = searchQuery.trim()
-        list.filter { app ->
-            val keepBySystem = !hideSystemApps || !app.isSystemApp || app.packageName in draftSelection
-            val keepByQuery = query.isEmpty() ||
-                app.label.contains(query, ignoreCase = true) ||
-                app.packageName.contains(query, ignoreCase = true)
-            keepBySystem && keepByQuery
-        }.sortedByDescending { it.packageName in draftSelection }
+    val loadedState = pickerState as? TargetAppPickerState.Loaded
+    val filteredApps = remember(loadedState?.apps, searchQuery, hideSystemApps, initialSelection) {
+        val list = loadedState?.apps ?: return@remember emptyList()
+        TargetAppPickerFilter.filter(
+            sortedApps = list,
+            searchQuery = searchQuery,
+            hideSystemApps = hideSystemApps,
+            initialSelection = initialSelection,
+        )
+    }
+
+    val onRetry: () -> Unit = {
+        if (!isRetrying) {
+            scope.launch {
+                isRetrying = true
+                try {
+                    withContext(Dispatchers.IO) {
+                        binderViewModel.refreshBinder()
+                    }
+                    reloadTrigger++
+                } finally {
+                    isRetrying = false
+                }
+            }
+        }
     }
 
     AlertDialog(
@@ -538,7 +572,11 @@ private fun TargetAppPickerDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { hideSystemApps = !hideSystemApps }
+                        .toggleable(
+                            value = hideSystemApps,
+                            role = Role.Checkbox,
+                            onValueChange = { hideSystemApps = it },
+                        )
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -553,7 +591,7 @@ private fun TargetAppPickerDialog(
                     )
                 }
                 when {
-                    allApps == null -> {
+                    loadedState == null || isRetrying -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -561,6 +599,25 @@ private fun TargetAppPickerDialog(
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator()
+                        }
+                    }
+
+                    loadedState.isBinderOffline && filteredApps.isEmpty() -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.module_not_active_desc),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(onClick = onRetry) {
+                                Text(text = stringResource(R.string.retry))
+                            }
                         }
                     }
 
@@ -580,6 +637,21 @@ private fun TargetAppPickerDialog(
                     }
 
                     else -> {
+                        if (loadedState.isBinderOffline) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.module_not_active_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = onRetry) {
+                                    Text(text = stringResource(R.string.retry))
+                                }
+                            }
+                        }
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -590,13 +662,17 @@ private fun TargetAppPickerDialog(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
-                                            draftSelection = if (selected) {
-                                                draftSelection - app.packageName
-                                            } else {
-                                                draftSelection + app.packageName
-                                            }
-                                        }
+                                        .toggleable(
+                                            value = selected,
+                                            role = Role.Checkbox,
+                                            onValueChange = { checked ->
+                                                draftSelection = if (checked) {
+                                                    draftSelection + app.packageName
+                                                } else {
+                                                    draftSelection - app.packageName
+                                                }
+                                            },
+                                        )
                                         .padding(vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {

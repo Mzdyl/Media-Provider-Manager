@@ -16,6 +16,7 @@
 
 package me.gm.cleaner.plugin.ui.module.appmanagement
 
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +24,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import me.gm.cleaner.plugin.model.Templates
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
-import java.util.concurrent.atomic.AtomicInteger
 
 class AppListLoader(private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default) {
 
@@ -39,18 +39,37 @@ class AppListLoader(private val defaultDispatcher: CoroutineDispatcher = Dispatc
 
     suspend fun load(
         binderViewModel: BinderViewModel, pm: PackageManager, l: ProgressListener?
-    ) = withContext(defaultDispatcher) {
+    ): List<AppListModel> = load(
+        readTemplateSp = binderViewModel::readTemplateSp,
+        getInstalledPackages = { flags -> binderViewModel.getInstalledPackages(flags) },
+        getApplicationLabel = { pi ->
+            pi.applicationInfo?.let { pm.getApplicationLabel(it).toString() } ?: pi.packageName
+        },
+        l = l,
+    )
+
+    internal suspend fun load(
+        readTemplateSp: () -> String?,
+        getInstalledPackages: (flags: Int) -> List<PackageInfo>,
+        getApplicationLabel: (PackageInfo) -> String,
+        l: ProgressListener?,
+    ): List<AppListModel> = withContext(defaultDispatcher) {
         val packageNameToRuleCount =
-            fetchRuleCount(Templates(binderViewModel.readTemplateSp()))
-        val installedPackages = binderViewModel.getInstalledPackages(PackageManager.GET_PERMISSIONS)
+            fetchRuleCount(Templates(readTemplateSp()))
+        val installedPackages = getInstalledPackages(0)
         val size = installedPackages.size
-        val count = AtomicInteger(0)
+        var count = 0
+        var lastProgress = 0
         installedPackages.map { pi ->
             ensureActive()
-            l?.onProgress(100 * count.incrementAndGet() / size)
+            val progress = 100 * (++count) / size
+            if (progress > lastProgress) {
+                lastProgress = progress
+                l?.onProgress(progress)
+            }
             AppListModel(
                 pi,
-                pi.applicationInfo?.let { pm.getApplicationLabel(it).toString() } ?: pi.packageName,
+                getApplicationLabel(pi),
                 packageNameToRuleCount.getOrDefault(pi.packageName, 0),
             )
         }
