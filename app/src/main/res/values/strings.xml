@@ -37,8 +37,9 @@
     <string name="sort_key" translatable="false">sort</string>
     <string name="menu_sort_by_app_name_title">App name</string>
     <string name="menu_sort_by_update_time_title">Update time</string>
-    <string name="menu_rule_count_key" translatable="false">rule_count</string>
     <string name="menu_rule_count">Rule count</string>
+    <string name="menu_configured_only_key" translatable="false">configured_only</string>
+    <string name="configured_apps_only">Configured apps only</string>
     <string name="menu_hide_system_app_key" translatable="false">hide_system_app</string>
     <string name="delete">Delete</string>
     <string name="pick_date_title">Pick a date</string>
@@ -116,6 +117,13 @@
     <string name="no_apps_found">No apps found</string>
     <string name="no_usage_records_found">No usage records found</string>
     <string name="no_templates">No templates yet</string>
+    <string name="no_templates_found">No matching templates</string>
+    <string name="duplicate_template">Duplicate template</string>
+    <string name="duplicate_template_name">%1$s (Copy)</string>
+    <string name="duplicate_template_name_numbered">%1$s (Copy %2$d)</string>
+    <string name="select_all_visible">Select all visible</string>
+    <string name="clear_all">Clear all</string>
+    <string name="invert_selection">Invert selection</string>
     <string name="all_apps">All apps</string>
     <string name="apps_selected_count">%d app(s) selected</string>
     <string name="template_save_validation">Please provide a name and select at least one operation</string>
@@ -140,7 +148,7 @@
     <string name="path_picker_failed">Cannot resolve this folder. Choose local storage or enter an absolute path.</string>
     <string name="media_types_hint">Select types to allow. Selecting none or all leaves types unrestricted; folder rules still apply.</string>
     <string name="filter_paths_hint">Hide these folders and their contents from media queries. Existing app caches and cloud copies may remain visible.</string>
-    <string name="template_scope_hint">Applies to %1$d apps. Save to apply changes; manage app assignments from App management.</string>
+    <string name="template_scope_hint">Applies to %1$d apps. Save to apply changes; manage app assignments here with Select apps or from App management.</string>
     <string name="record_policy_summary">Keeps up to 7 days, 5,000 groups and a 64 MiB log database after legacy cleanup. This list shows the latest 500 groups. Diagnostic samples are not a complete audit.</string>
     <string name="record_clear_explanation">Hide all saved history immediately and reclaim its storage gradually in the background. Old history will not be imported again. Media files and filtering rules are not deleted.</string>
     <string name="record_clear_error">Could not clear records. Please try again.</string>

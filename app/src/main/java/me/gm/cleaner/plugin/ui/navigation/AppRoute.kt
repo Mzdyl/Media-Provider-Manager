@@ -37,6 +37,7 @@ sealed interface AppRoute {
 
 val topLevelDestinations = setOf(
     AppRoute.AppList,
+    AppRoute.Templates,
     AppRoute.UsageRecord,
     AppRoute.Settings,
     AppRoute.About,

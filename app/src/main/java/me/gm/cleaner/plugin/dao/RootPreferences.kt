@@ -26,6 +26,7 @@ import me.gm.cleaner.plugin.util.FlowableSharedPreferences
 object RootPreferences {
     const val SORT_BY_APP_NAME = 0
     const val SORT_BY_UPDATE_TIME = 1
+    const val SORT_BY_RULE_COUNT = 2
     private lateinit var resources: Resources
     private lateinit var defaultSp: SharedPreferences
 
@@ -50,11 +51,11 @@ object RootPreferences {
             SORT_BY_APP_NAME
         )
     }
-    val ruleCountFlowable: FlowableSharedPreferences<Boolean> by lazy {
+    val isConfiguredOnlyFlowable: FlowableSharedPreferences<Boolean> by lazy {
         FlowableSharedPreferences(
             defaultSp,
-            resources.getString(R.string.menu_rule_count_key),
-            true
+            resources.getString(R.string.menu_configured_only_key),
+            false
         )
     }
     val isHideSystemAppFlowable: FlowableSharedPreferences<Boolean> by lazy {

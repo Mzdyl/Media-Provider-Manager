@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -54,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,10 +68,8 @@ import me.gm.cleaner.plugin.ui.components.AppIcon
 import me.gm.cleaner.plugin.ui.components.EmptyStateCard
 import me.gm.cleaner.plugin.ui.components.SecondaryTopBar
 import me.gm.cleaner.plugin.ui.components.SectionHeader
+import me.gm.cleaner.plugin.ui.components.TemplateSummaryCard
 import me.gm.cleaner.plugin.ui.module.BinderViewModel
-import me.gm.cleaner.plugin.ui.screens.templating.templateFilterPathSummary
-import me.gm.cleaner.plugin.ui.screens.templating.templateMediaTypeSummary
-import me.gm.cleaner.plugin.ui.screens.templating.templateOperationSummary
 
 private data class AppDetailOverview(
     val packageInfo: PackageInfo?,
@@ -160,16 +158,27 @@ fun AppDetailScreen(
                 }
             } else {
                 items(appTemplates, key = { it.templateName }) { template ->
-                    AppliedTemplateCard(
+                    TemplateSummaryCard(
                         template = template,
+                        showDetails = true,
                         onClick = { onEditTemplate(template) },
-                        onRemove = {
-                            scope.launch(Dispatchers.IO) {
-                                updateTemplateApplyToApp(
-                                    binderViewModel = binderViewModel,
-                                    templateName = template.templateName,
-                                    packageName = packageName,
-                                    remove = true,
+                        trailingContent = {
+                            IconButton(
+                                onClick = {
+                                    scope.launch(Dispatchers.IO) {
+                                        updateTemplateApplyToApp(
+                                            binderViewModel = binderViewModel,
+                                            templateName = template.templateName,
+                                            packageName = packageName,
+                                            remove = true,
+                                        )
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = stringResource(R.string.remove_from_template),
+                                    tint = MaterialTheme.colorScheme.error,
                                 )
                             }
                         },
@@ -223,9 +232,10 @@ fun AppDetailScreen(
                 }
             } else {
                 items(availableTemplates, key = { it.templateName }) { template ->
-                    AvailableTemplateCard(
+                    TemplateSummaryCard(
                         template = template,
-                        onAdd = {
+                        showDetails = true,
+                        onClick = {
                             scope.launch(Dispatchers.IO) {
                                 updateTemplateApplyToApp(
                                     binderViewModel = binderViewModel,
@@ -234,6 +244,19 @@ fun AppDetailScreen(
                                     remove = false,
                                 )
                             }
+                        },
+                        trailingContent = {
+                            IconButton(onClick = { onEditTemplate(template) }) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = stringResource(R.string.edit_template_title),
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                         },
                     )
                 }
@@ -340,111 +363,6 @@ private fun AppOverviewCard(
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun AppliedTemplateCard(
-    template: Template,
-    onClick: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    val context = LocalContext.current
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ),
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = template.templateName,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = templateOperationSummary(context, template),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                templateMediaTypeSummary(context, template)?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                templateFilterPathSummary(context, template)?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            IconButton(onClick = onRemove) {
-                Icon(
-                    Icons.Default.Delete,
-                    contentDescription = stringResource(R.string.remove_from_template),
-                    tint = MaterialTheme.colorScheme.error,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AvailableTemplateCard(
-    template: Template,
-    onAdd: () -> Unit,
-) {
-    val context = LocalContext.current
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onAdd),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ),
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = template.templateName,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = templateOperationSummary(context, template),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
         }
     }
 }

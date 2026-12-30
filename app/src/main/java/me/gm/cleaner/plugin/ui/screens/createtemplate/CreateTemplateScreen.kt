@@ -27,6 +27,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -456,6 +458,7 @@ fun CreateTemplateScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TargetAppPickerDialog(
     binderViewModel: BinderViewModel,
@@ -549,8 +552,60 @@ private fun TargetAppPickerDialog(
                     Text(
                         text = stringResource(R.string.hide_system_apps),
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(start = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 8.dp),
                     )
+                    Text(
+                        text = stringResource(R.string.apps_selected_count, draftSelection.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                val visiblePackages = remember(filteredApps) {
+                    filteredApps.map { it.packageName }.toSet()
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    TextButton(
+                        enabled = allApps != null && visiblePackages.any { it !in draftSelection },
+                        onClick = {
+                            draftSelection = TargetAppSelection.selectAllVisible(
+                                current = draftSelection,
+                                visible = visiblePackages,
+                            )
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(stringResource(R.string.select_all_visible))
+                    }
+                    TextButton(
+                        enabled = allApps != null && visiblePackages.any { it in draftSelection },
+                        onClick = {
+                            draftSelection = TargetAppSelection.clearVisible(
+                                current = draftSelection,
+                                visible = visiblePackages,
+                            )
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(stringResource(R.string.clear_all))
+                    }
+                    TextButton(
+                        enabled = allApps != null && visiblePackages.isNotEmpty(),
+                        onClick = {
+                            draftSelection = TargetAppSelection.invertVisible(
+                                current = draftSelection,
+                                visible = visiblePackages,
+                            )
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(stringResource(R.string.invert_selection))
+                    }
                 }
                 when {
                     allApps == null -> {
@@ -646,6 +701,17 @@ private fun TargetAppPickerDialog(
             }
         },
     )
+}
+
+internal object TargetAppSelection {
+    fun selectAllVisible(current: Set<String>, visible: Set<String>): Set<String> =
+        current + visible
+
+    fun clearVisible(current: Set<String>, visible: Set<String>): Set<String> =
+        current - visible
+
+    fun invertVisible(current: Set<String>, visible: Set<String>): Set<String> =
+        (current - visible) + (visible - current)
 }
 
 @Composable
