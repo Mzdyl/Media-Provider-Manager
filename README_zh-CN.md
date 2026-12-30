@@ -66,7 +66,7 @@
 
 ```shell
 ./gradlew testDebugUnitTest lintDebug assembleDebug
-./gradlew assembleRelease
+./gradlew testReleaseUnitTest lintVitalRelease assembleRelease
 ```
 
 CI 会执行单元测试、Android Lint 和 Debug APK 构建。Debug 与 Release APK 均通过 `tools/verify_xposed_apk.py` 检查现代模块入口、构造方法保留、旧 API 引用清除和框架 API 的打包隔离。核心规则、路径边界和数据库类型转换均应通过单元测试后再合并。

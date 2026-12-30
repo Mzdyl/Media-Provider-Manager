@@ -66,7 +66,7 @@ Use JDK 21, Android SDK 37 (37.0), and Build Tools 36.0.0. The wrapper uses Grad
 
 ```shell
 ./gradlew testDebugUnitTest lintDebug assembleDebug
-./gradlew assembleRelease
+./gradlew testReleaseUnitTest lintVitalRelease assembleRelease
 ```
 
 CI runs unit tests, Android Lint, and the Debug APK build. Both Debug and Release APKs are checked with `tools/verify_xposed_apk.py` for modern entry metadata, retained constructors, absence of legacy API references, and compile-only API isolation. Core rule matching, path boundaries, and database type conversions should be covered by unit tests before merging.

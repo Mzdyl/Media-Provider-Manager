@@ -7,9 +7,17 @@ on:
     branches: [ main, Re ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/Re' }}
+
 jobs:
   debug:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -45,6 +53,7 @@ jobs:
   release:
     needs: debug
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/Re'
 
     steps:
@@ -77,10 +86,9 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           if [ -f app/release-key.jks ]; then
-            SIGNING_KEY_STORE=release-key.jks ./gradlew lintVitalRelease assembleRelease
-          else
-            ./gradlew testReleaseUnitTest lintVitalRelease assembleRelease
+            export SIGNING_KEY_STORE=release-key.jks
           fi
+          ./gradlew testReleaseUnitTest lintVitalRelease assembleRelease
 
       - name: Build signed device tests
         if: github.event_name == 'workflow_dispatch'
